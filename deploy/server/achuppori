@@ -2,6 +2,8 @@
 # Achuppori server command. Installed as /usr/local/bin/achuppori by `setup`.
 #
 #   sudo achuppori setup            one time: clone the code, adopt the running release
+#   sudo achuppori harden           protect the checkout and apply the bundled Apache policy
+#   sudo achuppori harden-undo DIR  restore settings saved by harden
 #   sudo achuppori web              Flutter only, refuse backend changes
 #   sudo achuppori web-rollback     undo the last website switch
 #   sudo achuppori update [REF]     build and switch to origin/main (or a branch, tag or commit)
@@ -18,7 +20,7 @@
 set -euo pipefail
 umask 022
 
-REPO=${ACHUPPORI_REPO:-https://github.com/RamPrasathM-2005/Autonomous-Printer.git}
+REPO=${ACHUPPORI_REPO:-https://github.com/nec-cse-org/Achuppori.git}
 APP=/opt/achuppori
 SRC=$APP/source
 # Keep the server checkout and full release export independent of the Pi tree.
@@ -68,6 +70,106 @@ switch_link() {  # Atomically point $1 at $2.
     mv -Tf "$1.next" "$1"
 }
 
+# The checkout is private. Keep its parent traversable for the running release.
+check_source() {
+    local path
+    for path in "$SRC" "$SRC/.git"; do
+        [[ -d $path && $(readlink -e "$path") == "$path" && $(stat -c %u "$path") == 0 ]] ||
+            die "expected a root-owned directory without symlinks: $path"
+    done
+}
+
+protect_source() {
+    check_source
+    chmod 0700 "$SRC" "$SRC/.git"
+}
+
+# Use one local revision for both files, even if another process fetches during hardening.
+bundled_policy() {
+    local revision path=deploy/apache/achuppori-deny-sensitive.conf
+    local -x GIT_NO_LAZY_FETCH=1 GIT_NO_REPLACE_OBJECTS=1
+    revision=$(git -C "$SRC" rev-parse --verify 'HEAD^{commit}') || die 'cannot read the server checkout'
+    git -C "$SRC" diff --quiet "$revision" refs/remotes/origin/main -- deploy/server/achuppori "$path" &&
+        git -C "$SRC" diff --quiet "$revision" -- deploy/server/achuppori "$path" ||
+        die 'Check local changes and run sudo achuppori self-update before hardening.'
+    git -C "$SRC" cat-file blob "$revision:deploy/server/achuppori" | cmp -s "$BIN" - ||
+        die 'Installed command differs from the checkout. Run sudo achuppori self-update.'
+    git -C "$SRC" cat-file blob "$revision:$path" > "$1" && [[ -s $1 ]] ||
+        die 'The committed Apache policy is missing or empty.'
+    echo "Policy revision: $revision"
+}
+
+# Standalone host maintenance. Do not fetch, build, switch releases or touch services
+# other than a graceful Apache reload. Keep backups outside the web and source trees.
+cmd_harden() {
+    need_root
+    umask 077
+    exec 9>/run/lock/achuppori-update.lock
+    flock -n 9 || die 'another update is running'
+    check_source
+    local name=achuppori-deny-sensitive saved policy
+    local conf=/etc/apache2/conf-available/$name.conf
+    local enabled=/etc/apache2/conf-enabled/$name.conf
+    [[ ! -L $conf && ( ! -e $conf || -f $conf ) ]] || die 'unexpected Apache policy path'
+    if [[ -L $enabled || -e $enabled ]]; then
+        [[ -L $enabled && $(readlink -e "$enabled") == "$conf" ]] || die 'unexpected Apache config link'
+    fi
+    restore_policy() {
+        if [[ ! -e $saved/enabled && -L $enabled ]]; then
+            a2disconf -q "$name" || return 1
+        fi
+        if [[ -f $saved/previous.conf ]]; then
+            cp -p --remove-destination "$saved/previous.conf" "$conf" || return 1
+        elif [[ -f $saved/absent ]]; then
+            rm -f -- "$conf" || return 1
+        else
+            return 1
+        fi
+        if [[ -e $saved/enabled ]]; then a2enconf -q "$name" || return 1; fi
+        apache2ctl -t && systemctl reload apache2
+    }
+
+    if [[ $COMMAND == harden-undo ]]; then
+        [[ $# == 1 ]] || die 'usage: sudo achuppori harden-undo DIR'
+        saved=${1:-}
+        [[ $saved =~ ^/root/achuppori-policy\.[[:alnum:]]+$ && -d $saved && ! -L $saved &&
+           $(stat -c '%u:%a' "$saved") == 0:700 && -f $saved/modes ]] || die 'expected the original root-only backup directory'
+        local src_mode git_mode
+        read -r src_mode git_mode < "$saved/modes"
+        [[ $src_mode =~ ^[0-7]{3,4}$ && $git_mode =~ ^[0-7]{3,4}$ ]] || die 'invalid saved modes'
+        restore_policy || die 'Apache rollback failed. Check the saved policy.'
+        chmod "$src_mode" "$SRC"
+        chmod "$git_mode" "$SRC/.git"
+        say 'Previous Apache policy and checkout permissions restored'
+        return
+    fi
+
+    if (( $# )); then
+        policy=$1
+        [[ $# == 1 && -f $policy && ! -L $policy && -s $policy && $(stat -c '%u:%a' "$policy") == 0:600 ]] ||
+            die 'Run sudo achuppori harden or supply a root-owned policy file with mode 600.'
+    fi
+    apache2ctl -t
+    saved=$(mktemp -d /root/achuppori-policy.XXXXXXXX)
+    if (( $# == 0 )); then
+        policy=$saved/applied.conf
+        bundled_policy "$policy"
+    fi
+    printf '%s %s\n' "$(stat -c %a "$SRC")" "$(stat -c %a "$SRC/.git")" > "$saved/modes"
+    if [[ -f $conf ]]; then cp -p "$conf" "$saved/previous.conf"; else touch "$saved/absent"; fi
+    if [[ -L $enabled ]]; then touch "$saved/enabled"; fi
+    echo "Backup: $saved"
+    echo "Undo: sudo achuppori harden-undo $saved"
+    protect_source
+    if ! install -m 0644 "$policy" "$conf" || ! a2enconf -q "$name" ||
+       [[ ! -L $enabled || $(readlink -e "$enabled") != "$conf" ]] ||
+       ! apache2ctl -t || ! systemctl reload apache2; then
+        restore_policy || die "Apache recovery failed. Inspect $saved"
+        die 'Apache policy restored. Checkout remains private.'
+    fi
+    say 'Apache reloaded. Checkout and Git metadata restricted to root.'
+}
+
 cmd_setup() {
     need_root
     # mysql is only used to restore a failed update, when it is too late to install it.
@@ -80,11 +182,14 @@ cmd_setup() {
     [[ -s $ENV_FILE ]] || die "$ENV_FILE is missing"
     for key in otp-keys.json backup.key; do [[ -s /etc/achuppori/keys/$key ]] || die "/etc/achuppori/keys/$key is missing"; done
     install -d -m 0755 "$APP" "$RELEASES"
+    [[ $(readlink -e "$APP") == "$APP" && ! -L $SRC && ! -L $SRC/.git ]] || die 'unexpected checkout symlink'
     if [[ ! -d $SRC/.git ]]; then
-        say "Cloning $REPO"
-        git clone --quiet --filter=blob:none --sparse --branch main "$REPO" "$SRC"
+        [[ ! -e $SRC ]] || die 'source exists without a Git checkout'
+        say 'Cloning the server repository'
+        (umask 077; git clone --quiet --filter=blob:none --sparse --branch main "$REPO" "$SRC")
         git -C "$SRC" sparse-checkout set --cone "${SERVER_PATHS[@]}"
     fi
+    protect_source
     [[ -f $SRC/deploy/server/achuppori && -f $SRC/scripts/release_web.py ]] ||
         die 'incomplete server checkout; check the revision and sparse paths'
     if [[ -z $(release_dir current) ]]; then
@@ -517,6 +622,7 @@ shift || true
 for arg in "$@"; do [[ $arg == --yes ]] && YES=1; done
 case $COMMAND in
     setup) cmd_setup ;;
+    harden|harden-undo) cmd_harden "$@" ;;
     update|web) cmd_update "$@" ;;
     web-rollback) need_root; python3 "$SRC/scripts/release_web.py" rollback ;;
     self-update) cmd_self_update ;;

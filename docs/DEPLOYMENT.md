@@ -5,13 +5,16 @@ Code goes from GitHub `main` to the college server and the Pi. No ZIP files. Not
 | What changed | Run | On |
 | --- | --- | --- |
 | Website only (`frontend/`) | `sudo achuppori web` | College server |
-| Backend, Docker or Apache files | `sudo achuppori update` | College server, in a maintenance window |
+| Checkout permissions and the Apache sensitive-file rule only | `sudo achuppori self-update` then `sudo achuppori harden` | College server |
+| Backend, Docker or other Apache changes | `sudo achuppori update` | College server, in a maintenance window |
 | Print agent (`print-agent/`) | `sudo achuppori-agent update` | Each Pi |
 | The `achuppori` command itself | `sudo achuppori self-update` | College server |
 
 Not sure which one? Run `sudo achuppori web`. It refuses and changes nothing if the backend also changed.
 
 Every command works in Razorpay **test** and **live** mode. The mode comes from the key in the server settings, and an update never changes it. A test order still prints real paper, so only signed-in college accounts can order.
+
+For an existing server, use [Host hardening](HOST_HARDENING.md) to restrict the checkout and enable Apache file protection without deploying a release. Keep the public build markers available for release verification.
 
 ## Next deployment: Saturday 26 December 2026
 
@@ -102,10 +105,10 @@ curl -fsS http://127.0.0.1:8010/health
 sudo sh -c 'for t in docker git curl apache2ctl mysqldump mysql flock tar; do command -v "$t" >/dev/null || echo "Missing $t"; done'
 ```
 
-**2. Check internet access.** The build downloads code and packages.
+**2. Check GitHub and internet access.** The repository is private. Verify read access as the same user that runs the server update. Keep credentials out of clone URLs. The build also downloads packages.
 
 ```bash
-git ls-remote https://github.com/RamPrasathM-2005/Autonomous-Printer.git refs/heads/main
+sudo git ls-remote --exit-code https://github.com/nec-cse-org/Achuppori.git refs/heads/main
 for u in https://storage.googleapis.com https://pub.dev https://deb.debian.org https://pypi.org; do curl -sSI --max-time 15 "$u" | head -1; done
 sudo docker pull debian:bookworm-slim
 ```
@@ -117,7 +120,7 @@ A `self-signed certificate` error means the campus firewall inspects HTTPS. Ask 
 ```bash
 src=/opt/achuppori/source
 sudo test ! -e "$src" &&
-sudo git clone --filter=blob:none --sparse --branch main https://github.com/RamPrasathM-2005/Autonomous-Printer.git "$src" &&
+sudo git clone --filter=blob:none --sparse --branch main https://github.com/nec-cse-org/Achuppori.git "$src" &&
 sudo git -C "$src" sparse-checkout set --cone backend frontend deploy scripts
 ```
 

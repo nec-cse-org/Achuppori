@@ -2,6 +2,8 @@
 
 For the existing NEC server, follow the release's manual deployment guide for the cutover sequence. Apache serves `/achuppori/` from `/var/www/html/nec.edu.in/achuppori/current`. The private environment and persistent storage are shared across releases.
 
+See [Host hardening](HOST_HARDENING.md) for the standalone Apache and Git checkout procedure, rollback and station checks.
+
 ## Keys before startup
 
 The API and worker require `/etc/achuppori/keys/otp-keys.json`. Keep the existing JWT signing key during migration. For first-time key initialization on the existing NEC installation, run the following from the root of the staged release after installing its offline host tools. Recover previously used keys from the operator store if they are missing.
