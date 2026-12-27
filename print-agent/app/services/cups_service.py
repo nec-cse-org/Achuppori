@@ -359,9 +359,11 @@ class CupsService:
                 cups_printers = conn.getPrinters()
                 for name, info in cups_printers.items():
                     from app.services.printer_health import queue_attributes
-                    from app.services.printer_problems import heartbeat_diagnostic
+                    from app.services.printer_problems import heartbeat_diagnostic, printer_problems
                     info = queue_attributes(conn, name, info)
                     uri = info.get("device-uri", "")
+                    # Reuse the same device observation for state and admin diagnostics.
+                    problems = printer_problems(info, force=force)
                     state_num = info.get("printer-state", 3)
                     state_str = "READY"
                     if state_num == 4:
@@ -372,7 +374,7 @@ class CupsService:
                         state_str = "OFFLINE"
                     elif not self.mock_mode:
                         from app.services.printer_health import observe
-                        state_str, _ = observe(info, force=force)
+                        state_str, _ = observe(info, force=force, problems=problems)
 
                     ip = None
                     if uri:
@@ -387,7 +389,7 @@ class CupsService:
                         "device_uri": uri,
                         "ip_address": ip,
                         "status": state_str,
-                        "diagnostic": heartbeat_diagnostic(info),
+                        "diagnostic": heartbeat_diagnostic(info, problems),
                         "jobs": count if isinstance(count, int) and count >= 0 else None,
                         "supports_color": info.get("color-supported") if isinstance(info.get("color-supported"), bool) else None,
                         "supports_duplex": duplex.supported(name, sides),

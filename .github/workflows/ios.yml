@@ -1,0 +1,45 @@
+name: iOS build
+# Manual only: macOS minutes cost about ten times as much as Linux minutes.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: '3.47.5'
+          channel: stable
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+        working-directory: frontend
+      - name: Build without signing
+        working-directory: frontend
+        run: |
+          version=$(sed -n 's/^version: \([^+]*\)+.*/\1/p' pubspec.yaml)
+          flutter build ios --release --no-codesign \
+            --dart-define=BACKEND_URL=https://nec.edu.in/achuppori \
+            --dart-define=APP_RELEASE="ios-$version"
+      # An IPA is a zip with the app inside a Payload folder. This one must be
+      # signed before an iPhone accepts it.
+      - name: Package IPA
+        working-directory: frontend/build/ios/iphoneos
+        run: |
+          plutil -lint Runner.app/Info.plist
+          test -x Runner.app/Runner
+          test "$(plutil -extract CFBundleIdentifier raw Runner.app/Info.plist)" = com.autonomous.printer.frontend
+          mkdir Payload
+          cp -R Runner.app Payload/
+          zip -qry achuppori-unsigned.ipa Payload
+          unzip -tq achuppori-unsigned.ipa
+          ls -lh achuppori-unsigned.ipa
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: achuppori-ios-unsigned
+          path: frontend/build/ios/iphoneos/achuppori-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7

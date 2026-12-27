@@ -23,7 +23,7 @@ The Windows combined backend/scripts run reported 231 passed and 11 warnings. Th
 
 ## GitHub Actions
 
-The latest published [Build and test run](https://github.com/RamPrasathM-2005/Autonomous-Printer/actions/runs/45763928289), created 2026-11-26, passed both `validate (ubuntu-latest)` and `validate (windows-latest)` for production commit `871ab0b5609d303274de4d901ba6effe43e06ce3`. All required install, backend, agent, script, Flutter analysis/test and web-build steps passed. Optional artifact upload was skipped by its configured condition. The six latest published runs inspected were successful.
+The latest published [Build and test run](https://github.com/nec-cse-org/Achuppori/actions/runs/45763928289), created 2026-11-26, passed both `validate (ubuntu-latest)` and `validate (windows-latest)` for production commit `871ab0b5609d303274de4d901ba6effe43e06ce3`. All required install, backend, agent, script, Flutter analysis/test and web-build steps passed. Optional artifact upload was skipped by its configured condition. The six latest published runs inspected were successful.
 
 Those GitHub results cover the committed revision, not the current uncommitted security and launcher changes. This review read run/job metadata through the authenticated GitHub API using the existing Git credential without exposing it. GitHub CLI was unavailable. No new workflow was triggered because the local changes have not been pushed.
 

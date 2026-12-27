@@ -118,3 +118,42 @@ def test_heartbeat_reports_all_queues_without_retargeting_by_name(monkeypatch):
     response.status_code = 403
     assert not client.send_heartbeat()
     assert client.connection_status() == 'disconnected'
+
+@pytest.mark.parametrize("reason,message", [
+    ("media-jam-error", ""), ("jam", ""), ("none", "Paper jam"),
+])
+def test_jam_clears_only_after_ipp_confirmation(monkeypatch, reason, message):
+    from app.services.printer_problems import heartbeat_diagnostic, printer_problems
+    attrs = {"device-uri": "ipp://192.168.1.10/ipp/print", "printer-state": 3,
+             "printer-state-reasons": [reason], "printer-state-message": message}
+    monkeypatch.setattr("app.services.printer_health.reachable", lambda *args: True)
+    probe = Mock(return_value=None)
+    monkeypatch.setattr("app.services.printer_health.device_media_status", probe)
+    assert observe(attrs)[0] == "ERROR"
+    assert "paper-jam" in heartbeat_diagnostic(attrs)
+    probe.return_value = "ready"
+    assert observe(attrs)[0] == "READY"
+    assert printer_problems(attrs) == []
+    assert heartbeat_diagnostic(attrs) == ""
+    attrs["printer-state-reasons"].append("door-open-error")
+    assert observe(attrs) == ("ERROR", "Cover open")
+
+
+@pytest.mark.parametrize("reason,expected", [("none", "READY"), ("media-jam-error", "ERROR"), ("", "ERROR")])
+def test_socket_jam_checks_same_printer_over_ipp(monkeypatch, reason, expected):
+    from app.services import printer_health as health
+    monkeypatch.setattr(health, "_media_observations", {})
+    monkeypatch.setattr(health, "reachable", lambda *args: True)
+    monkeypatch.setattr(health, "resolve_target", lambda host, port: (None, None, None, None, (host, port)))
+    output = ("status-code = successful-ok\nprinter-state (enum) = idle\n"
+              "printer-is-accepting-jobs (boolean) = true\n"
+              f"printer-state-reasons (keyword) = {reason}\n")
+    run = Mock(return_value=Mock(stdout=output))
+    monkeypatch.setattr(health.subprocess, "run", run)
+    attrs = {"device-uri": "socket://192.168.1.10:9100", "printer-state": 3,
+             "printer-state-reasons": ["media-jam-error"]}
+    assert observe(attrs)[0] == expected
+    assert "ipp://192.168.1.10:631/ipp/print" in run.call_args.args[0]
+    assert attrs["device-uri"] == "socket://192.168.1.10:9100"
+    assert observe(attrs)[0] == expected
+    assert run.call_count == 1

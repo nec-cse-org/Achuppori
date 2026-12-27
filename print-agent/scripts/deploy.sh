@@ -13,7 +13,10 @@ systemctl enable --now avahi-daemon
 systemctl enable --now cups
 cupsctl PreserveJobHistory=Yes PreserveJobFiles=No
 usermod -a -G lp,lpadmin "$TARGET_USER"
-mkdir -p "$AGENT_DIR/storage" "$AGENT_DIR/logs"
+for path in "$AGENT_DIR/.env" "$AGENT_DIR/storage" "$AGENT_DIR/logs"; do
+    [[ ! -L $path ]] || { echo "Unexpected symlink: $path"; exit 1; }
+done
+install -d -m 0700 "$AGENT_DIR/storage" "$AGENT_DIR/logs"
 chown -R "$TARGET_USER:$(id -gn "$TARGET_USER")" "$AGENT_DIR"
 chmod 600 "$AGENT_DIR/.env"
 sudo -u "$TARGET_USER" python3 -m venv "$AGENT_DIR/venv"
@@ -36,12 +39,13 @@ if port != 5001:
 print(port)
 PY
 )
-sed -e "s|User=pi|User=$TARGET_USER|" -e "s|/home/pi/print-agent|$AGENT_DIR|g" "$AGENT_DIR/deploy/systemd/print-agent.service" > /etc/systemd/system/print-agent.service
+USER_HOME=$(getent passwd "$TARGET_USER" | cut -d: -f6)
+[[ $USER_HOME =~ ^/[A-Za-z0-9_./-]+$ ]] || exit 1
+sed -e "s|User=pi|User=$TARGET_USER|" -e "s|-/home/pi/.ssh|-$USER_HOME/.ssh|" -e "s|/home/pi/print-agent|$AGENT_DIR|g" "$AGENT_DIR/deploy/systemd/print-agent.service" > /etc/systemd/system/print-agent.service
 systemctl daemon-reload
 systemctl enable print-agent.service
 systemctl restart print-agent.service
 # A single per-user autostart, with a launch lock preventing duplicate browser loops.
-USER_HOME=$(getent passwd "$TARGET_USER" | cut -d: -f6)
 if command -v chromium >/dev/null || command -v chromium-browser >/dev/null; then
     mkdir -p "$USER_HOME/.config/autostart"
     sed "s|/home/pi/print-agent|$AGENT_DIR|g" "$AGENT_DIR/deploy/kiosk/kiosk-autostart.desktop" > "$USER_HOME/.config/autostart/kiosk.desktop"

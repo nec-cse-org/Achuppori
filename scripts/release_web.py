@@ -56,7 +56,8 @@ def assemble(web, release, commit, previous=None):
                 (web / old.name).mkdir()
                 (web / old.name / 'flutter_bootstrap.js').write_bytes(stub)
 
-    marker = {'release': release, 'source_commit': commit, 'includes_local_changes': False}
+    # The updater can resolve a unique Git prefix. Never publish the full revision.
+    marker = {'release': release, 'source_commit': commit[:12], 'includes_local_changes': False}
     (web / 'release-info.json').write_text(json.dumps({**marker, 'public_url': PUBLIC_URL}, indent=2) + '\n',
                                            encoding='utf-8')
     (web / 'deployment.json').write_text(json.dumps({**marker, 'asset_directory': asset_directory}) + '\n',
@@ -70,15 +71,11 @@ def assemble(web, release, commit, previous=None):
 
 def check_apk(path):
     if __package__:
-        from .package_deployment import MAX_APK_BYTES
+        from .android_release import inspect_apk
     else:
-        from package_deployment import MAX_APK_BYTES
-    path = Path(path)
-    if path.suffix.lower() != '.apk' or not path.is_file() or not 0 < path.stat().st_size <= MAX_APK_BYTES:
-        raise ValueError(f'{path.name}: supply a signed APK up to {MAX_APK_BYTES:,} bytes.')
-    if path.read_bytes()[:4] != b'PK\x03\x04':
-        raise ValueError(f'{path.name} is not an APK.')
-    return path
+        from android_release import inspect_apk
+    inspect_apk(path)
+    return Path(path)
 
 
 def digest_tree(folder):

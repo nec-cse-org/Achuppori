@@ -144,7 +144,7 @@ As user `achuppori`:
 
 ```bash
 # Clone the repository
-sudo -u achuppori git clone https://github.com/RamPrasathM-2005/Autonomous-Printer.git /opt/achuppori
+sudo -u achuppori git clone https://github.com/nec-cse-org/Achuppori.git /opt/achuppori
 
 # Navigate to application root
 cd /opt/achuppori

@@ -84,7 +84,7 @@ To deploy one exact commit, add its full ID: `sudo achuppori web <full-commit-id
 | `sudo achuppori backup` | Encrypted copy of the database and documents. Deletes manual backups older than 30 days | No |
 | `sudo achuppori restart` | Restarts the API and worker | Short interruption |
 | `sudo achuppori env` | Edits the private settings, then offers a restart | After the restart |
-| `sudo achuppori apk FILE [X86_FILE]` | Publishes signed Android files | Downloads only |
+| `sudo achuppori apk ARM_FILE X86_FILE` | Publishes signed Android files | Downloads only |
 | `sudo achuppori super-admin [EMAIL]` | Lists Super Admins. With an email, creates one or promotes that account, and asks for a password twice. Add `--keep-password` to keep an existing password | Accounts only |
 | `sudo achuppori archive-tests` | Lists closed test orders that can be hidden from history | Only with `--apply` |
 | `sudo achuppori setup` | First-time connection to the running release. Safe to repeat | No |
@@ -247,7 +247,9 @@ The APK is signed on the release laptop (see [ANDROID_SECURITY_RELEASE.md](ANDRO
 sudo achuppori apk ~/achuppori.apk ~/achuppori-x86_64.apk
 ```
 
-Updates carry the published APK into every new release.
+Both files are required. Before publishing, run `sudo sh -c 'command -v apksigner && command -v aapt'`. Install the Android build tools if either command is missing. The server verifies the signing certificate against `deploy/android/assetlinks.json`, the package ID, matching versions and the expected architectures. The public pair swaps together on a Linux filesystem supporting directory exchange. The API keeps its existing downloads mount. A failed API check restores the previous files.
+
+Normal server and web updates carry forward the installed APKs. They do not require Android build tools.
 
 ## Cloudflare and caching
 

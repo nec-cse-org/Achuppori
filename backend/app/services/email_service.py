@@ -67,10 +67,10 @@ class EmailService:
                 server.ehlo()
                 server.login(smtp_user, smtp_password)
                 server.sendmail(from_email, [clean_email], msg.as_string())
-            logger.info(f"[EMAIL] Email successfully sent to {clean_email} (Subject: {subject})")
+            logger.info("Email delivered to relay")
             return True
         except Exception as e:
-            logger.exception(f"[EMAIL] Failed to send email to {clean_email} via SMTP: {e}")
+            logger.warning("SMTP delivery failed (%s)", type(e).__name__)
             return False
 
     @staticmethod
@@ -84,16 +84,13 @@ class EmailService:
         if provider == "smtp":
             return EmailService._send_smtp(clean_email, otp, purpose)
         else:
-            logger.info(f"[EMAIL MOCK] To: {clean_email} | Code: {otp} | Purpose: {purpose}")
-            print(f"\n=======================================================", flush=True)
-            print(f"[ACHUPPORI EMAIL OTP] Email: {clean_email} | Code: {otp} | Purpose: {purpose}", flush=True)
-            print(f"=======================================================\n", flush=True)
+            logger.info("Verification email simulated")
             return True
 
     @staticmethod
     def _send_smtp(to_email: str, otp: str, purpose: str = "login") -> bool:
         clean_email = to_email.strip().lower()
-        subject = f"Your Achuppori Verification Code: {otp}"
+        subject = "Your Achuppori verification code"
         action_text = "register your student account" if purpose == "signup" else "sign in to your student account"
 
         text_content = (
@@ -186,7 +183,7 @@ class EmailService:
         paid = clean_status == "WAITING_FOR_OTP"
         if paid:
             title = "Payment confirmed"
-            subject = f"Payment confirmed - Code {otp_code}" if otp_code else f"Payment confirmed - Order {order_id}"
+            subject = "Payment confirmed"
             message = "Enter this code at the print station to print your document."
         elif clean_status == "COMPLETED":
             title = "Print complete"
@@ -262,12 +259,7 @@ class EmailService:
         if provider == "smtp":
             return EmailService._dispatch_smtp(clean_email, subject, text_content, html_content)
         else:
-            logger.info(f"[EMAIL MOCK] To: {clean_email} | Subject: {subject} | Status: {clean_status}")
-            print(f"\n=======================================================", flush=True)
-            print(f"[ACHUPPORI EMAIL STATUS] To: {clean_email} | Order: {order_id} | Status: {clean_status}", flush=True)
-            if otp_code:
-                print(f"[ACHUPPORI EMAIL STATUS] Release Code: {otp_code}", flush=True)
-            print(f"=======================================================\n", flush=True)
+            logger.info("Order email simulated")
             return True
 
     @staticmethod
@@ -373,7 +365,7 @@ class EmailService:
             ))
         except Exception as e:
             db.rollback()
-            logger.warning(f"[EMAIL] Error in notify_order_status for order {getattr(order, 'id', 'unknown')}: {e}")
+            logger.warning("Order notification failed (%s)", type(e).__name__)
             return False
 
 email_service = EmailService()

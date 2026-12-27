@@ -53,8 +53,10 @@ def local_station_otp_release():
             "message": "Invalid OTP. Please check the OTP and try again."
         }), 400
 
-    # Verify physical printer is online
-    printer_state, _ = printer_monitor.get_printer_status()
+    # Use the same fresh observation locally and on the server before releasing a job.
+    printer_state = backend_client.refresh_station(force=True)
+    if printer_state is None:
+        return jsonify(error="BACKEND_UNAVAILABLE", message="Cannot confirm printer availability. Please retry."), 503
     if printer_state == "OUT_OF_PAPER":
         return jsonify(error="OUT_OF_PAPER", message="Load paper and try again."), 503
     if printer_state in {"ERROR", "STOPPED"}:
@@ -66,8 +68,6 @@ def local_station_otp_release():
         }), 503
 
     try:
-        if not backend_client.send_heartbeat(printer_state=printer_state, force=True):
-            raise BackendCommunicationException("Cannot confirm printer availability. Please retry.", error_code="BACKEND_UNAVAILABLE", status_code=503)
         # Submit to central FastAPI backend
         release_data = backend_client.release_job(otp)
     except OTPReleaseException as e:

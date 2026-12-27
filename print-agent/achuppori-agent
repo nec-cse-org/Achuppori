@@ -74,6 +74,21 @@ restore_old() {  # The new agent did not start: put the old service back exactly
     say "The previous agent in $1 is running again"
 }
 
+protect_station_files() {
+    local path user
+    user=$(owner)
+    [[ $user != root ]] || die 'station checkout must belong to the desktop user'
+    for path in "$ENV_FILE" "$AGENT/storage" "$AGENT/logs" "$REPO/.git"; do
+        [[ ! -L $path ]] || die "unexpected symlink: $path"
+    done
+    if [[ -f $ENV_FILE ]]; then
+        [[ $(stat -c %U "$ENV_FILE") == "$user" ]] || die 'check .env ownership'
+        chmod 0600 "$ENV_FILE" || return 1
+    fi
+    if [[ -d $REPO/.git ]]; then chmod 0700 "$REPO/.git" || return 1; fi
+    install -d -m 0700 -o "$user" "$AGENT/storage" "$AGENT/logs"
+}
+
 cmd_setup() {
     need_root
     local user home
@@ -81,6 +96,7 @@ cmd_setup() {
     [[ $user != root ]] || die 'clone the code as the desktop user, not root'
     [[ $AGENT =~ ^[A-Za-z0-9_./-]+$ ]] || die 'move the code to a path without spaces'
     home=$(getent passwd "$user" | cut -d: -f6)
+    [[ $home =~ ^/[A-Za-z0-9_./-]+$ ]] || die 'invalid desktop home'
     local old
     old=$(old_install || true)
     [[ -z $old ]] || no_waiting_jobs
@@ -93,13 +109,13 @@ cmd_setup() {
     cupsctl PreserveJobHistory=Yes PreserveJobFiles=No
     usermod -a -G lp,lpadmin "$user"
 
+    protect_station_files
     if [[ -n $old ]]; then
         say "Keeping the station settings from $old"
         [[ -f $ENV_FILE ]] || install -m 0600 -o "$user" "$old/.env" "$ENV_FILE"
     fi
     [[ -f $ENV_FILE ]] || write_env
     chmod 0600 "$ENV_FILE"
-    install -d -o "$user" "$AGENT/storage" "$AGENT/logs"
     say 'Installing the agent'
     [[ -x $PY ]] || as_owner python3 -m venv "$AGENT/venv"
     as_owner "$PY" -m pip install --quiet --disable-pip-version-check -r "$AGENT/requirements.txt" \
@@ -119,7 +135,7 @@ cmd_setup() {
         fi
     fi
 
-    sed -e "s|^User=pi|User=$user|" -e "s|/home/pi/print-agent|$AGENT|g" \
+    sed -e "s|^User=pi|User=$user|" -e "s|/home/pi/print-agent|$AGENT|g" -e "s|-/home/pi/.ssh|-$home/.ssh|" \
         "$AGENT/deploy/systemd/print-agent.service" > "/etc/systemd/system/$SERVICE"
     rm -f /etc/systemd/system/print-agent.service.d/20-parser-preflight.conf
     systemctl daemon-reload
@@ -183,10 +199,15 @@ cmd_update_finish() {
         die 'update failed; the previous version is running again'
     }
     install_unit() {
-        sed -e "s|^User=pi|User=$(owner)|" -e "s|/home/pi/print-agent|$AGENT|g" \
+        local home
+        home=$(getent passwd "$(owner)" | cut -d: -f6)
+        [[ $home =~ ^/[A-Za-z0-9_./-]+$ ]] || return 1
+        sed -e "s|^User=pi|User=$(owner)|" -e "s|/home/pi/print-agent|$AGENT|g" -e "s|-/home/pi/.ssh|-$home/.ssh|" \
             "$AGENT/deploy/systemd/print-agent.service" > "/etc/systemd/system/$SERVICE" || return 1
         systemctl daemon-reload
     }
+    # The previous updater may have started this transaction. Secure files after re-exec.
+    (protect_station_files) || rollback
     as_owner "$PY" -m pip install --quiet --disable-pip-version-check -r "$AGENT/requirements.txt" || rollback
     as_owner "$PY" -m app.services.parser_selftest >/dev/null || rollback
     install_unit || rollback

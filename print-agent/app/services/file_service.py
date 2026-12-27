@@ -10,6 +10,8 @@ class FileService:
         self.storage_root.mkdir(parents=True, exist_ok=True)
         # Processed jobs directory for sliced/rotated PDFs
         self.processed_dir = (self.storage_root / "processed_jobs").resolve()
+        if not self.processed_dir.is_relative_to(self.storage_root):
+            raise StorageException("Invalid processing directory")
         self.processed_dir.mkdir(parents=True, exist_ok=True)
 
     def resolve_and_verify_file(self, storage_key: str) -> Path:
@@ -30,25 +32,25 @@ class FileService:
         if target_path.exists() and target_path.is_file():
             return target_path
 
-        # 2. Check local dev parent folders if they exist (for seamless offline monorepo testing)
-        for parent_offset in [
-            Path(__file__).resolve().parent.parent.parent.parent / "storage" / clean_key,
-            Path(__file__).resolve().parent.parent.parent.parent / "storage" / "documents" / Path(clean_key).name,
-            Path(__file__).resolve().parent.parent.parent.parent / "backend" / "storage" / clean_key,
-        ]:
-            if parent_offset.exists() and parent_offset.is_file():
-                agent_logger.info(f"Resolved existing document from development cache: {parent_offset}")
-                return parent_offset
+        # Only development runs may use a shared monorepo document cache.
+        if config.ENVIRONMENT.lower() == "development":
+            root = Path(__file__).resolve().parents[3]
+            for cache, name in ((root / "storage", clean_key),
+                                (root / "storage/documents", Path(clean_key).name),
+                                (root / "backend/storage", clean_key)):
+                candidate = (cache / name).resolve()
+                if candidate.is_relative_to(cache) and candidate.is_file():
+                    return candidate
 
         # 3. Production standalone flow: Download from central backend server
         try:
             from app.services.backend_client import backend_client
-            agent_logger.info(f"Fetching document {clean_key} from central backend...")
+            agent_logger.info("Fetching document from central backend...")
             if backend_client.download_file(clean_key, target_path) and target_path.exists():
-                agent_logger.info(f"Successfully retrieved document from backend to {target_path}")
+                agent_logger.info("Document retrieved from backend")
                 return target_path
         except Exception as e:
-            agent_logger.warning(f"Could not download file from backend: {e}")
+            agent_logger.warning("Document retrieval failed (%s)", type(e).__name__)
 
         raise StorageException("Document could not be downloaded from the backend. Printing was not started.")
 
@@ -58,9 +60,12 @@ class FileService:
             return
         try:
             resolved = file_path.resolve()
-            if resolved.exists() and resolved.is_file():
+            # Never delete a shared development file or a target outside the spool.
+            if not resolved.is_relative_to(self.storage_root) or file_path.is_symlink():
+                return
+            if resolved.is_file():
                 resolved.unlink()
-                agent_logger.info(f"Cleaned up temporary print file: {resolved}")
+                agent_logger.info("Cleaned up temporary print file")
         except Exception as err:
             agent_logger.debug(f"Temporary file cleanup notice: {err}")
 

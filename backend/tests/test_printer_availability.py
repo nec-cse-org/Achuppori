@@ -144,3 +144,16 @@ def test_black_and_white_orders_never_use_colour_printers(client, test_print_ser
     doc = client.post('/api/documents/upload', files={'file': ('b.pdf', create_sample_pdf(1), 'application/pdf')}).json()['documentId']
     blocked = client.post('/api/orders', json={'printServerId': test_print_server.id, 'documentId': doc})
     assert blocked.status_code == 400 and blocked.json()['error'] == 'BW_UNAVAILABLE'
+
+
+def test_locked_order_understands_agent_jam_label(client, test_print_server, gateway, db_session):
+    from app.services.printer_availability import order_problem
+    order_id, _ = checkout(client, test_print_server, gateway)
+    queue = "HP_LaserJet_400_M401dn_F36EC0"
+    confirm_printer(client, order_id, queue)
+    printer = db_session.query(Printer).filter_by(cups_printer_name=queue).one()
+    printer.printer_status = "ERROR"
+    printer.health_detail = "paper-jam"
+    db_session.commit()
+    order = db_session.get(Order, order_id)
+    assert order_problem(db_session, order, None)[0] == "PRINTER_PAPER_JAM"

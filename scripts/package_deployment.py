@@ -128,6 +128,15 @@ def main():
         parser.error('--apk-x86-64 requires --apk.')
     if args.existing_nec and not (args.apk and args.apk_x86_64):
         parser.error('The existing NEC handoff requires both --apk and --apk-x86-64.')
+    if args.apk:
+        if __package__:
+            from .android_release import ARM, inspect_apk, verify_pair
+        else:
+            from android_release import ARM, inspect_apk, verify_pair
+        if args.apk_x86_64:
+            verify_pair(args.apk, args.apk_x86_64)
+        else:
+            inspect_apk(args.apk, ARM)
     url = args.url.rstrip('/')
     if args.existing_nec and url != 'https://nec.edu.in/achuppori':
         parser.error('The existing NEC runbook requires https://nec.edu.in/achuppori.')
@@ -226,11 +235,13 @@ def main():
             'source_commit': commit, 'includes_local_changes': dirty,
         }, indent=2) + '\n', encoding='utf-8', newline='\n')
         (stage / 'web/deployment.json').write_text(json.dumps({
-            'release': args.release, 'source_commit': commit,
+            'release': args.release, 'source_commit': commit[:12],
             'includes_local_changes': dirty,
             'asset_directory': asset_directory,
         }) + '\n', encoding='utf-8', newline='\n')
-        shutil.copyfile(stage / 'release.json', stage / 'web/release-info.json')
+        public = json.loads((stage / 'release.json').read_bytes())
+        public['source_commit'] = commit[:12]
+        (stage / 'web/release-info.json').write_text(json.dumps(public) + '\n', encoding='utf-8', newline='\n')
         files = sorted(path for path in stage.rglob('*') if path.is_file())
         manifest = ''.join(f'{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.relative_to(stage).as_posix()}\n' for p in files)
         (stage / 'SHA256SUMS').write_text(manifest, encoding='utf-8', newline='\n')

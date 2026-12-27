@@ -17,13 +17,21 @@ from app.routes.kiosk import kiosk_bp
 from app.services.job_poller import job_poller
 from app.utils.logging import agent_logger
 
+def listen_host():
+    # The kiosk runs locally. A shell-wide HOST setting must not expose it on the LAN.
+    if config.ENVIRONMENT.lower() in {"production", "prod"}:
+        return "127.0.0.1"
+    return os.getenv("HOST", "127.0.0.1")
+
+
 def create_app() -> Flask:
     app = Flask(__name__)
     app.config['MAX_CONTENT_LENGTH'] = 65536
 
     @app.before_request
     def protect_local_controls():
-        if not request.path.startswith('/local/'):
+        local_api = request.path.startswith('/local/')
+        if not local_api and config.ENVIRONMENT.lower() not in {"production", "prod"}:
             return
         try:
             loopback = ipaddress.ip_address(request.remote_addr or '').is_loopback
@@ -38,7 +46,7 @@ def create_app() -> Flask:
             return jsonify(error='ORIGIN_REJECTED'), 403
         if request.headers.get('Sec-Fetch-Site') == 'cross-site':
             return jsonify(error='ORIGIN_REJECTED'), 403
-        if request.method in ('POST', 'PUT', 'PATCH', 'DELETE') and not request.is_json:
+        if local_api and request.method in ('POST', 'PUT', 'PATCH', 'DELETE') and not request.is_json:
             return jsonify(error='JSON_REQUIRED'), 415
 
     @app.after_request
@@ -108,7 +116,7 @@ def run_agent():
     app = create_app()
     from waitress import serve
     try:
-        serve(app, host=os.getenv("HOST", "127.0.0.1"), port=config.PORT, threads=4,
+        serve(app, host=listen_host(), port=config.PORT, threads=4,
               connection_limit=32, channel_timeout=30, max_request_body_size=65536)
     finally:
         job_poller.stop()

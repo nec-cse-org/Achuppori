@@ -3,7 +3,6 @@ import time
 from typing import Set
 from app.config import config
 from app.services.backend_client import backend_client
-from app.services.printer_monitor import printer_monitor
 from app.services.print_service import print_service
 from app.services.file_service import file_service
 from app.services.job_journal import job_journal
@@ -66,8 +65,7 @@ class JobPoller:
 
         while self._running:
             try:
-                printer_state, paper_state = printer_monitor.get_printer_status()
-                success = backend_client.send_heartbeat(printer_state=printer_state, paper_state=paper_state)
+                success = backend_client.send_heartbeat()
                 if success:
                     current_interval = float(config.HEARTBEAT_INTERVAL_SECONDS)
                 else:

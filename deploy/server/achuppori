@@ -14,7 +14,7 @@
 #   sudo achuppori env              edit /etc/achuppori/backend.env
 #   sudo achuppori backup           encrypted database and document backup
 #   sudo achuppori rollback         return to the previous release (data is kept)
-#   sudo achuppori apk FILE [X86]   publish a signed Android APK
+#   sudo achuppori apk ARM X86      publish both signed Android APKs
 #   sudo achuppori super-admin [EMAIL]  list super admins, or create or promote one
 #   sudo achuppori archive-tests    preview closed test orders; --help for live tests and undo
 set -euo pipefail
@@ -228,11 +228,56 @@ cleanup_failed_build() {
     docker image rm -f "achuppori-backend:${R:-none}" >/dev/null 2>&1 || true
 }
 
+# Keep both the bytes and enablement state until public verification succeeds.
+save_apache() {
+    local name file link
+    local saved
+    saved=$(mktemp -d "$APP/.apache-XXXXXX")
+    for name in achuppori-cache-only achuppori-deny-sensitive; do
+        file=/etc/apache2/conf-available/$name.conf
+        link=/etc/apache2/conf-enabled/$name.conf
+        [[ ! -L $file && ( ! -e $file || -f $file ) ]] || die "unexpected Apache file: $file"
+        if [[ -e $link || -L $link ]]; then
+            [[ -L $link && $(readlink -e "$link") == "$file" ]] || die "unexpected Apache link: $link"
+            touch "$saved/$name.enabled"
+        fi
+        if [[ -f $file ]]; then
+            cp -p "$file" "$saved/$name.conf"
+        else
+            touch "$saved/$name.absent"
+        fi
+    done
+    APACHE_SAVED=$saved
+}
+
+restore_apache() {
+    local name file
+    for name in achuppori-cache-only achuppori-deny-sensitive; do
+        file=/etc/apache2/conf-available/$name.conf
+        if [[ ! -e $APACHE_SAVED/$name.enabled && -L /etc/apache2/conf-enabled/$name.conf ]]; then
+            a2disconf -q "$name" || return 1
+        fi
+        if [[ -f $APACHE_SAVED/$name.conf ]]; then
+            cp -p --remove-destination "$APACHE_SAVED/$name.conf" "$file" || return 1
+        elif [[ -f $APACHE_SAVED/$name.absent ]]; then
+            rm -f -- "$file" || return 1
+        else
+            return 1
+        fi
+        if [[ -e $APACHE_SAVED/$name.enabled ]]; then a2enconf -q "$name" || return 1; fi
+    done
+    apache2ctl -t && systemctl reload apache2
+}
+
 restore_previous() {  # Runs with writes paused. Puts the old code and data back.
     STAGE=restore
     trap '' INT TERM HUP
     say 'Update failed. Restoring the previous release.'
     compose "$NEW" stop worker api || true
+    if [[ -n ${APACHE_SAVED:-} ]]; then
+        restore_apache || die "Apache restore failed. Writes stay paused. Settings: $APACHE_SAVED"
+        rm -rf -- "$APACHE_SAVED"
+    fi
     if [[ -n ${SNAP:-} ]]; then
         tools "$NEW" "$NEW/scripts/restore_production.py" --env-file "$ENV_FILE" --storage-dir "$STORE" \
             --backup-dir "$SNAP" --confirm >/dev/null || die "restore failed. Backup: $SNAP. Writes stay paused."
@@ -374,7 +419,15 @@ PY
     mv "$TMP" "$NEW"
     TMP=
     printf 'ACHUPPORI_IMAGE=achuppori-backend:%s\n' "$R" > "$NEW/release.env"
-    cp "$NEW/web/release-info.json" "$NEW/release.json"
+    # Keep the exact baseline for rollback and comparisons outside the public web tree.
+    python3 - "$NEW" "$target" <<'PY'
+import json, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+marker = json.loads((root / 'web/release-info.json').read_bytes())
+marker['source_commit'] = sys.argv[2]
+(root / 'release.json').write_text(json.dumps(marker, indent=2) + chr(10))
+PY
     chown -R root:root "$NEW"
     chmod -R u=rwX,go=rX "$NEW"
     install -d -m 0755 "$WEB/releases" "$NEW_WEB"
@@ -411,6 +464,7 @@ with SessionLocal() as db:
     done
 
     # From here customers cannot write (orders, payments) until the switch is verified.
+    APACHE_SAVED=
     STAGE=switch
     trap recover_interrupted EXIT
     trap 'exit 130' INT TERM
@@ -448,14 +502,21 @@ with SessionLocal() as db:
     compose "$NEW" up -d --no-build --pull never --wait --wait-timeout 240 || restore_previous
     switch_link "$WEB/current" "$NEW_WEB"
     local conf changed=0
+    save_apache
     for conf in achuppori-cache-only achuppori-deny-sensitive; do
         if ! cmp -s "$NEW/deploy/apache/$conf.conf" "/etc/apache2/conf-available/$conf.conf"; then
             install -m 0644 "$NEW/deploy/apache/$conf.conf" "/etc/apache2/conf-available/$conf.conf"
-            a2enconf -q "$conf" >/dev/null
+            changed=1
+        fi
+        # An unchanged file may have been disabled independently.
+        if ! a2query -q -c "$conf"; then
+            a2enconf -q "$conf" >/dev/null || restore_previous
             changed=1
         fi
     done
-    if (( changed )); then apache2ctl -t 2>/dev/null || restore_previous; systemctl reload apache2; fi
+    if (( changed )); then
+        apache2ctl -t && systemctl reload apache2 || restore_previous
+    fi
 
     say 'Verifying the live site'
     local tries=0
@@ -475,6 +536,7 @@ with SessionLocal() as db:
     fi
     switch_link "$APP/current" "$NEW"
     gate off
+    rm -rf -- "$APACHE_SAVED"
     prune
     echo
     say "Updated to $R"
@@ -573,20 +635,28 @@ print("Health:  ", h.get("status"), "| worker", w.get("status"), *(["| failed:",
 
 cmd_apk() {
     need_root
-    [[ $# -ge 1 && $# -le 2 ]] || die 'usage: sudo achuppori apk achuppori.apk [achuppori-x86_64.apk]'
-    local dir names=(achuppori.apk achuppori-x86_64.apk) i
+    [[ $# == 2 ]] || die 'usage: sudo achuppori apk achuppori.apk achuppori-x86_64.apk'
+    exec 9>/run/lock/achuppori-update.lock
+    flock -n 9 || die 'another update is running'
+    local dir site
     dir=$(current)
-    i=0
-    for file in "$@"; do
-        python3 "$SRC/scripts/release_web.py" check-apk "$file"
-        for target in "$dir/web/downloads" "$(readlink -e "$WEB/current")/downloads"; do
-            install -m 0644 "$file" "$target/${names[$i]}.next"
-            mv -f "$target/${names[$i]}.next" "$target/${names[$i]}"
-        done
-        i=$((i + 1))
-    done
-    curl -fsS --max-time 10 http://127.0.0.1:8010/api/downloads/availability | grep -q true || die 'the API cannot see the APK'
-    say 'APK published'
+    site=$(readlink -e "$WEB/current")
+    web_matches_backend "$dir" "$site" || die 'unexpected website release'
+    python3 -I - "$SRC/scripts" "$1" "$2" "$dir/web/downloads" "$site/downloads" <<'PY'
+import json, subprocess, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from android_release import publish
+
+def verify():
+    response = subprocess.check_output(["curl", "-fsS", "--max-time", "10",
+        "http://127.0.0.1:8010/api/downloads/availability"])
+    if json.loads(response).get("available") is not True:
+        raise ValueError("API cannot see the APK")
+
+code, version, _ = publish(*map(Path, sys.argv[2:]), verify)
+print(f"Published both Android builds {version}+{code}")
+PY
 }
 
 cmd_super_admin() {

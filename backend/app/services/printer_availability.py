@@ -91,7 +91,7 @@ def order_problem(db, order, job):
         if state == 'ERROR':
             detail = str(printer.health_detail or '').lower()
             for markers, code, message in (
-                (('media-jam', 'paper jam'), 'PRINTER_PAPER_JAM', 'Paper jam. Ask the attendant to clear it.'),
+                (('paper-jam', 'media-jam', 'paper jam'), 'PRINTER_PAPER_JAM', 'Paper jam. Ask the attendant to clear it.'),
                 (('toner-empty', 'toner empty'), 'PRINTER_TONER_EMPTY', 'Toner empty. Ask the attendant to replace it.'),
                 (('door-open', 'cover-open'), 'PRINTER_COVER_OPEN', 'Close the printer cover to continue.'),
                 (('filter failed', 'filter-failed'), 'PRINTER_FILTER_FAILED', 'The document could not be prepared for this printer. Contact the attendant.'),

@@ -16,7 +16,7 @@ sudo apt install -y git python3-venv python3-dev build-essential nginx certbot c
 sudo useradd --system --create-home --home-dir /var/lib/achuppori --shell /bin/bash achuppori
 sudo mkdir -p /opt/achuppori
 sudo chown achuppori:achuppori /opt/achuppori
-sudo -u achuppori git clone https://github.com/RamPrasathM-2005/Autonomous-Printer.git /opt/achuppori
+sudo -u achuppori git clone https://github.com/nec-cse-org/Achuppori.git /opt/achuppori
 sudo -u achuppori git clone --depth 1 --branch 3.47.5 https://github.com/flutter/flutter.git /opt/achuppori/flutter-sdk
 sudo -u achuppori env PATH=/opt/achuppori/flutter-sdk/bin:$PATH bash -c 'cd /opt/achuppori && python3 run-server.py setup'
 sudo chmod 600 /opt/achuppori/backend/.env
@@ -103,7 +103,7 @@ On the Pi as its desktop user:
 ```bash
 sudo apt update
 sudo apt install -y git cups chromium x11-xserver-utils
-git clone https://github.com/RamPrasathM-2005/Autonomous-Printer.git ~/achuppori
+git clone https://github.com/nec-cse-org/Achuppori.git ~/achuppori
 cd ~/achuppori
 cp print-agent/.env.example print-agent/.env
 nano print-agent/.env

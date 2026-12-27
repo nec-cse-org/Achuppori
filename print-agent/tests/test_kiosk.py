@@ -92,8 +92,8 @@ def test_kiosk_release_backend_unavailable(agent_client):
         assert data["error"] == "BACKEND_UNAVAILABLE"
 
 def test_kiosk_release_printer_offline(agent_client):
-    with patch("app.routes.local.printer_monitor.get_printer_status") as mock_mon:
-        mock_mon.return_value = ("OFFLINE", "UNKNOWN")
+    with patch("app.routes.local.backend_client.refresh_station") as mock_mon:
+        mock_mon.return_value = "OFFLINE"
         res = agent_client.post("/local/release", json={"otp": "444444"})
         assert res.status_code == 503
         data = res.get_json()

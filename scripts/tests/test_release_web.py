@@ -36,7 +36,8 @@ def test_versioned_assets_and_markers(tmp_path):
     assert (web / prefix / 'canvaskit/canvaskit.wasm').read_text() == 'wasm'
     assert not (web / '.last_build_id').exists() and not list(web.rglob('.env'))
     marker = json.loads((web / 'deployment.json').read_text())
-    assert marker == {'release': '20261214-1200-abcdef0', 'source_commit': COMMIT,
+    assert all(COMMIT not in (web / name).read_text() for name in ('deployment.json', 'release-info.json'))
+    assert marker == {'release': '20261214-1200-abcdef0', 'source_commit': COMMIT[:12],
                       'includes_local_changes': False, 'asset_directory': prefix}
     assert json.loads((web / 'release-info.json').read_text())['public_url'] == 'https://nec.edu.in/achuppori'
     assert json.loads((web / 'env.json').read_text()) == {'BACKEND_URL': 'https://nec.edu.in/achuppori'}
@@ -80,7 +81,8 @@ def test_rejects_wrong_base_path_and_names(tmp_path):
 def test_apk_check(tmp_path):
     apk = tmp_path / 'achuppori.apk'
     apk.write_bytes(b'PK\x03\x04' + b'0' * 10)
-    assert release_web.check_apk(apk) == apk
+    with pytest.raises(ValueError):
+        release_web.check_apk(apk)
     for data in (b'', b'<html>'):
         apk.write_bytes(data)
         with pytest.raises(ValueError):
@@ -146,7 +148,9 @@ def installation(tmp_path, monkeypatch):
     backend = tmp_path / 'backend'
     (backend / 'deploy/web').mkdir(parents=True)
     shutil.copyfile(ROOT / 'deploy/web/retired-bootstrap.js', backend / 'deploy/web/retired-bootstrap.js')
-    shutil.copyfile(old / 'release-info.json', backend / 'release.json')
+    private = json.loads((old / 'release-info.json').read_bytes())
+    private['source_commit'] = COMMIT
+    (backend / 'release.json').write_text(json.dumps(private))
     folder = tmp_path / 'transfer'
     release_web.assemble(build(folder / 'web', {'main.dart.js': 'updated'}), 'web-next', 'b' * 40)
     (folder / 'backend-commit').write_text(COMMIT)
@@ -363,3 +367,59 @@ def test_bundle_reproduces_the_checked_folder(tmp_path, monkeypatch):
     (folder / 'extra.txt').write_text('x')
     with pytest.raises(ValueError, match='Unexpected files'):
         release_web.bundle(folder, record)
+
+
+def test_android_signer_package_abi_and_pair(tmp_path, monkeypatch):
+    import zipfile
+    from scripts import android_release as android
+    arm, intel = [tmp_path / name for name in android.NAMES]
+    for path in (arm, intel):
+        with zipfile.ZipFile(path, 'w') as z:
+            z.writestr('AndroidManifest.xml', 'fixture')
+    target = json.loads((ROOT / 'deploy/android/assetlinks.json').read_bytes())[0]['target']
+    signer = target['sha256_cert_fingerprints'][0].replace(':', '')
+    package = target['package_name']
+    version = 42
+    def output(args, **kwargs):
+        if args[1] == 'verify':
+            return f'Signer #1 certificate SHA-256 digest: {signer}'
+        abi = "'arm64-v8a' 'armeabi-v7a'" if args[-1] == str(arm) else "'x86_64'"
+        code = 42 if args[-1] == str(arm) else version
+        return f"package: name='{package}' versionCode='{code}' versionName='1.0'\nnative-code: {abi}"
+    monkeypatch.setattr(android.shutil, 'which', lambda name: name)
+    monkeypatch.setattr(android.subprocess, 'check_output', output)
+    assert android.verify_pair(arm, intel)[0] == 42
+    with pytest.raises(ValueError, match="architecture"):
+        android.verify_pair(intel, arm)
+    version = 43
+    with pytest.raises(ValueError, match="versions"):
+        android.verify_pair(arm, intel)
+    package = "invalid.example"
+    with pytest.raises(ValueError, match="package"):
+        android.inspect_apk(arm)
+    signer = '0' * 64
+    with pytest.raises(ValueError, match="certificate"):
+        android.inspect_apk(arm)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Linux directory exchange")
+def test_android_pair_rollback(tmp_path, monkeypatch):
+    from scripts import android_release as android
+    api, public, incoming = [tmp_path / name for name in ("api", "public", "incoming")]
+    for folder in (api, public, incoming):
+        folder.mkdir()
+        for name in android.NAMES:
+            (folder / name).write_text("new" if folder == incoming else "old")
+    monkeypatch.setattr(android, "verify_pair", lambda *args: (42, "1.0", "test"))
+    sources = [incoming / name for name in android.NAMES]
+    def check(expected):
+        assert all((folder / name).read_text() == expected
+                   for folder in (api, public) for name in android.NAMES)
+    def fail():
+        check("new")
+        raise ValueError("health check")
+    with pytest.raises(ValueError, match="health check"):
+        android.publish(*sources, api, public, fail)
+    check("old")
+    android.publish(*sources, api, public, lambda: check("new"))
+    check("new")

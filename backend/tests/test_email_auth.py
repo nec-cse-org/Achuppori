@@ -131,7 +131,7 @@ def test_email_delivery_failure_is_reported(client, monkeypatch, db_session):
     assert response.status_code == 503
     assert response.json()["error"] == "EMAIL_DELIVERY_FAILED"
     from app.db.models.security_state import EmailChallenge
-    assert db_session.get(EmailChallenge, email).consumed
+    assert db_session.get(EmailChallenge, email) is None
 
 
 def test_missing_smtp_credentials_does_not_report_delivery(monkeypatch):

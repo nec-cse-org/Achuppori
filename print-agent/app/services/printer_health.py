@@ -1,11 +1,13 @@
-from app.services.printer_security import validate_uri, resolve_target
 """Physical device observations, bounded separately from CUPS queue state."""
+import os
 import re
 import socket
 import subprocess
 import threading
 import time
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
+
+from app.services.printer_security import validate_uri, resolve_target
 
 _cache = {}
 _lock = threading.Lock()
@@ -44,52 +46,93 @@ def reachable(uri, force=False):
 _media_observations = {}
 
 
-def device_media_status(uri):
-    """Recheck a CUPS paper report against the mapped IPP device."""
-    if urlsplit(str(uri)).scheme not in ('ipp', 'ipps'):
-        return None
-    now = time.monotonic()
-    with _lock:
-        cached = _media_observations.get(uri)
-        if cached and now - cached[0] < 8:
-            return cached[1]
-    result = None
+# Serialize only probes for the same device. The kiosk and heartbeat poll concurrently.
+_probe_locks = [threading.Lock() for _ in range(16)]
+
+
+def _snmp_ready(address):
+    """Optional Net-SNMP fallback. Credentials belong in the service user's snmp.conf."""
+    if os.getenv("PRINTER_SNMP_ENABLED", "").lower() != "true":
+        return False
+    # RFC 2790 hrPrinterStatus and hrPrinterDetectedErrorState. Indices vary by model.
+    table = ".1.3.6.1.2.1.25.3.5.1"
+    target = f"udp6:[{address}]" if ":" in address else f"udp:{address}"
+    reply = subprocess.run(
+        ["snmpgetnext", "-t", "1", "-r", "0", "-Onex", target, table + ".1", table + ".2"],
+        capture_output=True, text=True, errors="replace", timeout=2,
+    )
+    if reply.returncode:
+        return False
+    # Require a matching device index, idle/printing state and an explicit zero fault mask.
+    return bool(re.fullmatch(
+        re.escape(table) + r"\.1\.(\d+) = INTEGER: [34]\s+" +
+        re.escape(table) + r"\.2\.\1 = Hex-STRING: 00(?: 00)*", reply.stdout.strip()))
+
+
+def _probe_media(uri):
+    host, port = validate_uri(uri)
+    parts = urlsplit(uri)
+    scheme, path = parts.scheme, parts.path
+    if scheme == "socket":
+        # Printing remains on 9100. Never send IPP requests to the raw print port.
+        scheme, port, path = "ipp", 631, "/ipp/print"
+    address = resolve_target(host, port)[4][0]
+    literal = f"[{address}]" if ":" in address else address
+    probe_uri = urlunsplit((scheme, f"{literal}:{port}", path, "", ""))
     try:
-        host, port = validate_uri(uri)
-        # ipptool must use the validated address so a DNS change cannot redirect it.
-        address = resolve_target(host, port)[4][0]
-        parts = urlsplit(uri)
-        from urllib.parse import urlunsplit
-        host_literal = '[' + address + ']' if ':' in address else address
-        uri = urlunsplit((parts.scheme, f'{host_literal}:{port}', parts.path, '', ''))
         probe = subprocess.run(
-            ['ipptool', '-V', '1.0', '-T', '2', '-tv', uri,
-             '/usr/share/cups/ipptool/get-printer-attributes.test'],
-            capture_output=True, text=True, errors='replace', timeout=3,
+            ["ipptool", "-V", "1.0", "-T", "2", "-tv", probe_uri,
+             "/usr/share/cups/ipptool/get-printer-attributes.test"],
+            capture_output=True, text=True, errors="replace", timeout=3,
         )
-        # Older Toshiba firmware returns valid attributes but fails optional test assertions.
-        attrs = dict(re.findall(r'^\s*(printer-state(?:-reasons)?|printer-is-accepting-jobs)\s+\([^)]*\) = ([^\r\n]+)',
-                                probe.stdout, re.MULTILINE))
-        if ('status-code = successful-ok' in probe.stdout
-                and attrs.get('printer-state-reasons') == 'none'
-                and attrs.get('printer-state') in ('idle', 'processing')
-                and attrs.get('printer-is-accepting-jobs') == 'true'):
-            result = 'ready'
-    except (OSError, ValueError, subprocess.TimeoutExpired):
-        pass
-    with _lock:
-        if len(_media_observations) >= 128:
-            _media_observations.clear()
-        _media_observations[uri] = (now, result)
-    return result
+        output = probe.stdout
+    except (OSError, subprocess.TimeoutExpired):
+        output = ""
+    # Older firmware can fail optional assertions while returning valid IPP attributes.
+    attrs = dict(re.findall(r"^\s*(printer-state(?:-reasons|-message)?|printer-is-accepting-jobs)"
+                            r"\s+\([^)]*\) = ([^\r\n]+)", output, re.MULTILINE))
+    if attrs:
+        if (re.search(r"status-code = successful-ok(?:\s|$)", output)
+                and attrs.get("printer-state-reasons") == "none"
+                and attrs.get("printer-state") in ("idle", "processing")
+                and attrs.get("printer-is-accepting-jobs") == "true"
+                and "jam" not in attrs.get("printer-state-message", "").lower()):
+            return "ready"
+        # A contradictory or incomplete device report never clears a fault.
+        return None
+    if parts.scheme == "socket" and _snmp_ready(address):
+        return "ready"
+    return None
 
 
-def observe(info, force=False):
+def device_media_status(uri, force=False):
+    """Recheck a stale CUPS fault without restarting CUPS or reprinting jobs."""
+    if not isinstance(uri, str) or not uri.startswith(("ipp://", "ipps://", "socket://")):
+        return None
+    with _probe_locks[hash(uri) % len(_probe_locks)]:
+        with _lock:
+            cached = _media_observations.get(uri)
+            if not force and cached and time.monotonic() - cached[0] < 4:
+                return cached[1]
+        try:
+            result = _probe_media(uri)
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            result = None
+        with _lock:
+            if len(_media_observations) >= 128:
+                _media_observations.clear()
+            _media_observations[uri] = (time.monotonic(), result)
+        return result
+
+
+def observe(info, force=False, problems=None):
     uri = info.get('device-uri', '')
     if reachable(uri, force) is False:
         return 'OFFLINE', 'Printer offline. Reconnect or turn on the printer.'
     from app.services.printer_problems import printer_problems
-    for problem in printer_problems(info):
+    if problems is None:
+        problems = printer_problems(info, force=force)
+    for problem in problems:
         if problem["severity"] == "error":
             state = {"offline": "OFFLINE", "out_of_paper": "OUT_OF_PAPER", "paused": "STOPPED"}.get(problem["key"], "ERROR")
             return state, problem["label"]

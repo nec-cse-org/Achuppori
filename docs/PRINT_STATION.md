@@ -2,7 +2,11 @@
 
 Use one dedicated Raspberry Pi OS **Desktop** station per location. Run commands as its desktop user in Bash. Use sudo only where shown. Start with one or two supervised stations. Test payments still release real paper, and in live mode every order takes real money.
 
+Follow [Host hardening, Step 5](HOST_HARDENING.md#5-harden-each-raspberry-pi) to check local permissions and service isolation. Run Git as the checkout owner.
+
 ## 1. Prepare the station
+
+The repository is private. Configure read access for the Pi desktop user before cloning. On an existing station, run `git -C ~/achuppori ls-remote --exit-code origin refs/heads/main` as that user to verify update access. Keep credentials out of clone URLs.
 
 Use a trusted network. Connect the display, touch USB cable if needed, and printer. Confirm touch input and orientation in the desktop first. Disconnect unrelated USB printers. Pause student releases at this station and reconcile outstanding jobs in Admin before replacing an install.
 
@@ -28,7 +32,7 @@ Stop on errors. Check the backend and worker are healthy. Leave certificate chec
 Use a fresh staging directory. Clone as the desktop user so the agent service runs under that account. Git 2.36+ can select just the station directory and repository root files. Verify the full commit against the reviewed revision with a successful Build and test run before running setup.
 
 ```bash
-git clone --filter=blob:none --sparse --branch main --single-branch https://github.com/RamPrasathM-2005/Autonomous-Printer.git "$HOME/achuppori-next" &&
+git clone --filter=blob:none --sparse --branch main --single-branch https://github.com/nec-cse-org/Achuppori.git "$HOME/achuppori-next" &&
 git -C "$HOME/achuppori-next" sparse-checkout set --cone print-agent &&
 git -C "$HOME/achuppori-next" rev-parse HEAD
 lpstat -p
@@ -66,11 +70,11 @@ Only after successful retirement, move the remaining dedicated checkout aside. L
 )
 ```
 
-The printer list should be empty. If printers reappear, check automatic CUPS queue creation before proceeding. Keep the same agent record and rotate its token in **Admin → Printers → Agents**. Never reuse a token on two Pis.
+The printer list should be empty. If printers reappear, check automatic CUPS queue creation before proceeding. Keep the same agent record and rotate its token in **Admin > Printers > Agents**. Never reuse a token on two Pis.
 
 ## 3. Install and pair
 
-For a new station, use **Admin → Printers → Agents → Add Agent**. Enter the station ID and token at the prompts. Press Enter for the college URL. The token belongs only in the protected local environment file.
+For a new station, use **Admin > Printers > Agents > Add Agent**. Enter the station ID and token at the prompts. Press Enter for the college URL. The token belongs only in the protected local environment file.
 
 ```bash
 cd "$HOME" &&
@@ -94,7 +98,7 @@ Wait for **Server connected**, simulation false, and an advancing heartbeat in A
 
 The Pi reads local CUPS queues, discovers advertised IPP devices and sends the list to the backend. The admin screen refreshes every 10 seconds. Network discovery is cached for 30 seconds. The printers command forces a scan. A discovered device requires registration before the agent provisions a queue.
 
-1. In **Admin → Printers → Register Printer**, choose the correct station and match the physical printer to its queue and address. For an existing mapping, check it before adding another record.
+1. In **Admin > Printers > Register Printer**, choose the correct station and match the physical printer to its queue and address. For an existing mapping, check it before adding another record.
 2. For a discovered IPP device, save the mapping and wait for the next heartbeats. For USB, verify the local CUPS queue first. If absent, use the desktop printer settings to add the USB device with its model driver.
 3. Only for an undiscovered network printer, read its current LAN address and choose **one** driver path.
 
@@ -190,3 +194,14 @@ sudo achuppori-agent remove-all
 Review the displayed names. Type `REMOVE` only to delete those queues and their driver settings. The command checks CUPS and the local print journal, pauses the service if running, rejects late submissions, and checks enabled mappings and released jobs on the server. It never cancels jobs or deletes the agent, credentials, order records or Admin mappings. Queue deletion is sequential. After an interruption check `lpstat -v`, `lpstat -a` and `achuppori-agent status` before continuing.
 
 Re-add only the required printers using section 4. Reuse the correct disabled Admin record where possible and verify its address, capabilities and queue name before re-enabling. Nearby devices may still appear as discovered even after their local queue is gone.
+
+
+## Jam detection and recovery
+
+A station update installs the service and creates the recovery table in the existing local SQLite journal automatically. Keep the storage directory when updating. No extra settings are needed for IPP checks. A forced check before submission bypasses cached media results. A paused queue stays paused.
+
+For raw socket queues the agent checks IPP on port 631 first. Optional SNMP fallback requires the `snmp` package and `PRINTER_SNMP_ENABLED=true`. Configure read-only SNMP access in the service user's private Net-SNMP configuration. Prefer authenticated SNMPv3. Set up credentials outside the repository. Leave this option off if unsupported.
+
+Recovery mail is optional and independent of backend fault alerts. In the station's private `.env`, set `RECOVERY_SMTP_HOST`, `RECOVERY_SMTP_PORT` (default 587), `RECOVERY_MAIL_FROM` and `RECOVERY_MAIL_TO`. For authenticated STARTTLS also set `RECOVERY_SMTP_USER` and `RECOVERY_SMTP_PASSWORD`. Leave the host blank to disable mail. Keep the file mode at 0600. After editing, run `sudo achuppori-agent restart` while idle, then `achuppori-agent status`.
+
+Only a jam followed by READY or BUSY on the same queue and URI counts as recovery. The status note lasts five minutes. One worker retries pending mail after a minute and across restarts. A new jam supersedes a pending recovery. A crash after SMTP acceptance but before the local acknowledgement may duplicate an email. This mechanism never resubmits print jobs.

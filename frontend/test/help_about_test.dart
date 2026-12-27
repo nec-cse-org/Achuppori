@@ -220,10 +220,26 @@ void main() {
     });
   }
 
+  testWidgets('The app has no About page on tablets', (tester) async {
+    tester.view.physicalSize = const Size(1024, 1366);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(theme: AppTheme.userTheme, home: const HelpScreen()),
+    );
+    expect(find.text('About Achuppori'), findsNothing);
+    expect(find.text('Developers'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Help opens About and returns to the questions', (tester) async {
     reduceMotion(tester);
     await tester.pumpWidget(
-      MaterialApp(theme: AppTheme.userTheme, home: const HelpScreen()),
+      MaterialApp(
+        theme: AppTheme.userTheme,
+        home: const HelpScreen(aboutPage: true),
+      ),
     );
     await tester.ensureVisible(find.text('About Achuppori'));
     await tester.tap(find.text('About Achuppori'));

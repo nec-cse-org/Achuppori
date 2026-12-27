@@ -30,6 +30,12 @@ def main():
     for path in (source, image, args.verification, *([args.apk] if args.apk else [])):
         if not path.is_file():
             parser.error(f'Missing input: {path}')
+    if args.apk:
+        if __package__:
+            from .android_release import ARM, inspect_apk
+        else:
+            from android_release import ARM, inspect_apk
+        inspect_apk(args.apk, ARM)
     if bundle.exists():
         parser.error('Bundle already exists; choose a new release name')
     files = [source, image, *([args.apk] if args.apk else [])]

@@ -1,7 +1,9 @@
+import threading
 import requests
 import time
 import shutil
 import uuid
+import tempfile
 from urllib.parse import quote
 from pathlib import Path
 from typing import List, Dict, Any, Optional
@@ -11,10 +13,13 @@ from app.config import config
 from app.utils.errors import BackendCommunicationException, OTPReleaseException
 from app.utils.logging import agent_logger
 from app.services.job_journal import job_journal
+from app.services.jam_recovery import JamRecovery
 
 class BackendClient:
     def __init__(self):
         self._heartbeat = (None, False)
+        self._heartbeat_lock = threading.Lock()
+        self._jam_recovery = JamRecovery(job_journal)
         self.base_url = config.BACKEND_URL
         self.token = config.AGENT_TOKEN
         self.session = requests.Session()
@@ -50,12 +55,36 @@ class BackendClient:
             return "disconnected"
         return "connected"
 
-    def send_heartbeat(self, printer_state: str = "READY", paper_state: str = "AVAILABLE", force=False) -> bool:
+    def send_heartbeat(self, force=False) -> bool:
+        return self.refresh_station(force=force) is not None
+
+    def refresh_station(self, force=False) -> Optional[str]:
+        """Return exactly the state accepted by the backend, or None on failure."""
+        # Serialize observation through delivery, including kiosk-triggered refreshes.
+        if not self._heartbeat_lock.acquire(timeout=6 if force else 0):
+            return None
+        try:
+            return self._post_heartbeat(force)
+        finally:
+            self._heartbeat_lock.release()
+
+    def _post_heartbeat(self, force):
+        printer_state, paper_state = "READY", "AVAILABLE"
         url = f"{self.base_url}/agent/heartbeat"
         try:
             from app.services.cups_service import cups_service
             from datetime import datetime, timezone
             detected = cups_service.get_detected_printers(force=True) if force else cups_service.get_detected_printers()
+            if not config.MOCK_CUPS:
+                states = [row["status"] for row in detected if row["status"] != "DISCOVERED"]
+                printer_state = next((s for s in states if s in ("READY", "BUSY")),
+                                     states[0] if states else "OFFLINE")
+                paper_state = ("AVAILABLE" if printer_state in ("READY", "BUSY") else
+                               "OUT_OF_PAPER" if printer_state == "OUT_OF_PAPER" else "UNKNOWN")
+                try:
+                    self._jam_recovery.annotate(detected)
+                except Exception as exc:
+                    agent_logger.warning("Recovery tracking unavailable (%s)", type(exc).__name__)
             payload = {
                 "printerState": printer_state,
                 "paperState": paper_state,
@@ -71,18 +100,18 @@ class BackendClient:
                     from app.services.printer_discovery import printer_discovery
                     installed = {p['cups_printer_name'] for p in detected if p['status'] != 'DISCOVERED'}
                     printer_discovery.provision(data.get('assignments', []), installed)
-                return True
+                return printer_state
             agent_logger.warning(f"Heartbeat responded with status code: {resp.status_code}")
         except Exception as e:
-            agent_logger.warning(f"Heartbeat error: {e}")
+            agent_logger.warning(f"Heartbeat error: {type(e).__name__}")
         self._heartbeat = (time.monotonic(), False)
-        return False
+        return None
 
 
     def poll_jobs(self) -> List[Dict[str, Any]]:
         url = f"{self.base_url}/agent/jobs"
         try:
-            resp = self.session.get(url, timeout=10)
+            resp = self.session.get(url, timeout=10, allow_redirects=False)
             if resp.status_code == 200:
                 return resp.json()
             raise BackendCommunicationException(f"Job polling rejected with HTTP {resp.status_code}")
@@ -93,9 +122,11 @@ class BackendClient:
     def claim_job(self, job_id: str, token: str) -> Optional[bool]:
         try:
             resp = self.session.post(f"{self.base_url}/agent/jobs/{job_id}/claim",
-                                     headers={"X-Print-Claim": token}, timeout=10)
+                                     headers={"X-Print-Claim": token}, timeout=10, allow_redirects=False)
             if resp.status_code in (404, 409, 410):
                 return False
+            if 300 <= resp.status_code < 400:
+                return None
             resp.raise_for_status()
             claimed = resp.json()["claimed"]
             return claimed if isinstance(claimed, bool) else None
@@ -107,7 +138,7 @@ class BackendClient:
         url = f"{self.base_url}/agent/release"
         agent_logger.info("Submitting OTP verification request to central backend...")
         try:
-            resp = self.session.post(url, json={"otp": otp}, timeout=10)
+            resp = self.session.post(url, json={"otp": otp}, timeout=10, allow_redirects=False)
             if resp.status_code == 200:
                 agent_logger.info("Backend verified OTP successfully. Job released.")
                 return resp.json()
@@ -163,7 +194,7 @@ class BackendClient:
     def _deliver_status(self, job_id, payload):
         url = f"{self.base_url}/agent/jobs/{job_id}/status"
         try:
-            resp = self.session.post(url, json=payload, timeout=10)
+            resp = self.session.post(url, json=payload, timeout=10, allow_redirects=False)
             if resp.status_code == 200:
                 if payload["status"] == "FAILED" and payload.get("cupsJobId"):
                     from app.services.print_service import print_service
@@ -178,9 +209,9 @@ class BackendClient:
             if resp.status_code in (400, 404, 409, 410, 422):
                 # The backend refused this event for good; retrying it can never succeed.
                 job_journal.remove("pending", job_id, payload)
-                agent_logger.error(f"Backend rejected job {job_id} status {payload['status']} ({resp.status_code}): {resp.text}")
+                agent_logger.error(f"Backend rejected job {job_id} status {payload['status']} ({resp.status_code})")
                 return False
-            agent_logger.error(f"Failed to update job status ({resp.status_code}): {resp.text}")
+            agent_logger.error(f"Failed to update job status ({resp.status_code})")
             return False
 
         except Exception as e:
@@ -194,7 +225,8 @@ class BackendClient:
     def download_file(self, storage_key: str, dest_path: Path) -> bool:
         clean_key = storage_key.lstrip("/\\")
         url = f"{self.base_url}/agent/file/{quote(clean_key, safe='/')}"
-        partial_path = dest_path.with_name(dest_path.name + ".part")
+        partial_path = None
+        resp = None
         try:
             dest_dir = dest_path.parent
             dest_dir.mkdir(parents=True, exist_ok=True)
@@ -209,24 +241,27 @@ class BackendClient:
                 )
                 return False
 
-            resp = self.session.get(url, timeout=60, stream=True)
+            resp = self.session.get(url, timeout=60, stream=True, allow_redirects=False)
             if resp.status_code == 200:
-                with open(partial_path, "wb") as f:
+                # Use a private, exclusive file in the same directory for atomic publication.
+                with tempfile.NamedTemporaryFile(dir=dest_dir, suffix=".part", delete=False) as f:
+                    partial_path = Path(f.name)
                     for chunk in resp.iter_content(chunk_size=8192):
                         if chunk:
                             f.write(chunk)
                 partial_path.replace(dest_path)
-                resp.close()
-                agent_logger.info(f"Downloaded document file from backend: {dest_path}")
+                agent_logger.info("Downloaded document from backend")
                 return True
-            resp.close()
-            agent_logger.error(f"Failed to download document from backend ({resp.status_code}): {resp.text[:200]}")
+            agent_logger.error(f"Failed to download document from backend ({resp.status_code})")
             return False
         except Exception as e:
-            agent_logger.error(f"Error downloading document file from backend: {e}")
+            agent_logger.error("Document download failed (%s)", type(e).__name__)
             return False
         finally:
-            partial_path.unlink(missing_ok=True)
+            if partial_path is not None:
+                partial_path.unlink(missing_ok=True)
+            if resp is not None:
+                resp.close()
 
 
 backend_client = BackendClient()

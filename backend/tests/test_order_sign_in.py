@@ -85,18 +85,42 @@ def test_password_guessing_from_one_address_stays_limited(client):
     assert codes == [401] * 60 + [429]
 
 
-def test_codes_are_sent_in_parallel(db_session, monkeypatch):
-    # A barrier passes only if both deliveries run at the same time.
+def test_codes_are_sent_in_parallel(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from app.db.models.security_state import SecurityCounter, EmailChallenge
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'parallel.db'}")
+    for model in (SecurityCounter, EmailChallenge):
+        model.__table__.create(engine)
     barrier = threading.Barrier(2, timeout=5)
     monkeypatch.setattr(auth_module.AuthService, "_create_email_challenge",
-                        staticmethod(lambda db, email, purpose: (email, purpose, "123456", "hash")))
+                        staticmethod(lambda db, email, purpose: (email, purpose, "123456")))
     monkeypatch.setattr(email_service, "send_otp", lambda *args: barrier.wait() >= 0)
-    results = []
-    threads = [threading.Thread(target=lambda n=n: results.append(auth_service.send_email_otp(None, f"{n}@nec.edu.in")))
-               for n in range(2)]
-    [t.start() for t in threads]
-    [t.join() for t in threads]
-    assert results == ["123456", "123456"]
+    def send(n):
+        with Session(engine) as db:
+            return auth_service.send_email_otp(db, f"{n}@nec.edu.in")
+    with ThreadPoolExecutor(2) as pool:
+        assert list(pool.map(send, range(2))) == ["123456", "123456"]
+    engine.dispose()
+
+
+def test_overlap_and_failed_resend_preserve_valid_code(db_session, test_user, monkeypatch):
+    from app.utils.errors import AppException
+    address = test_user.email
+    def deliver(*args):
+        with pytest.raises(AppException) as exc:
+            auth_service.send_email_otp(db_session, address.upper())
+        assert exc.value.status_code == 429
+        return True
+    monkeypatch.setattr(email_service, "send_otp", deliver)
+    code = auth_service.send_email_otp(db_session, address)
+    monkeypatch.setattr(email_service, "send_otp", lambda *args: False)
+    with pytest.raises(AppException) as exc:
+        auth_service.send_email_otp(db_session, address)
+    assert exc.value.status_code == 503
+    assert auth_service.verify_email_otp(address, code, db=db_session)
 
 
 def test_undelivered_code_cannot_be_used(client, test_user, monkeypatch):

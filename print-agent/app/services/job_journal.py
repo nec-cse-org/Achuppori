@@ -11,6 +11,8 @@ class JobJournal:
         self.path = path or config.STORAGE_ROOT / "agent-journal.sqlite3"
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS jam_state (
+                device TEXT PRIMARY KEY, jammed INTEGER NOT NULL, notice TEXT, observed REAL NOT NULL)""")
             db.execute("CREATE TABLE IF NOT EXISTS claims (job_id TEXT PRIMARY KEY, payload TEXT NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS pending (job_id TEXT PRIMARY KEY, payload TEXT NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS submissions (job_id TEXT PRIMARY KEY, payload TEXT NOT NULL)")

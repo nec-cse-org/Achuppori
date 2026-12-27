@@ -31,6 +31,7 @@ REASONS = {
     "media-low": "paper_low",
     "media-jam": "paper_jam",
     "jam": "paper_jam",
+    "paper-jam": "paper_jam",
     "door-open": "cover_open",
     "cover-open": "cover_open",
     "interlock-open": "cover_open",
@@ -88,13 +89,19 @@ def _as_list(value):
     return list(value) if isinstance(value, (list, tuple)) else [value]
 
 
-def heartbeat_diagnostic(attrs):
+def heartbeat_diagnostic(attrs, problems=None):
     """Keep unknown driver reasons while publishing resolved supply and fault labels."""
     raw = attrs.get("printer-state-reasons") or []
     reasons = raw.replace(",", " ").split() if isinstance(raw, str) else raw
     other = [str(r) for r in reasons if r != "none" and not problems_from_reasons([r])]
-    labels = [problem["key"].replace("_", "-") for problem in printer_problems(attrs)]
-    return "; ".join(filter(None, labels + other + [attrs.get("printer-state-message")]))[:500]
+    if problems is None:
+        problems = printer_problems(attrs)
+    labels = [problem["key"].replace("_", "-") for problem in problems]
+    message = attrs.get("printer-state-message") or ""
+    # Don't send a stale driver message back to Admin after the device cleared the jam.
+    if "paper jam" in message.lower() and "paper-jam" not in labels:
+        message = ""
+    return "; ".join(filter(None, labels + other + [message]))[:500]
 
 
 def problems_from_markers(attrs):
@@ -124,15 +131,18 @@ def problems_from_markers(attrs):
     return [_problem(key) for key in ORDER if key in keys]
 
 
-def printer_problems(attrs):
+def printer_problems(attrs, force=False):
     """All problems for one printer's CUPS attributes, most urgent first."""
     from app.services.printer_health import device_media_status
     raw = attrs.get("printer-state-reasons") or []
     reasons = raw.replace(",", " ").split() if isinstance(raw, str) else list(raw)
     message = str(attrs.get("printer-state-message") or "").lower()
     reasons.extend(reason for text, reason in MESSAGE_REASONS.items() if text in message)
-    if any(str(r).startswith("media-empty") for r in reasons) and device_media_status(attrs.get("device-uri")) == "ready":
-        reasons = [r for r in reasons if not str(r).startswith("media-empty")]
+    # An idle CUPS queue can retain a jam until the next job. Require direct device confirmation.
+    media = ("media-empty", "media-jam", "paper-jam", "jam")
+    if any(str(r).lower().startswith(media) for r in reasons):
+        if device_media_status(attrs.get("device-uri"), force=force) == "ready":
+            reasons = [r for r in reasons if not str(r).lower().startswith(media)]
     merged = {}
     for problem in problems_from_reasons(reasons) + problems_from_markers(attrs):
         current = merged.get(problem["key"])

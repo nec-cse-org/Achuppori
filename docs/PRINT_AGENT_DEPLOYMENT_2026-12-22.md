@@ -21,7 +21,7 @@ This file can be pasted into ChatGPT or another assistant as a handoff. It conta
 | Item | Value |
 |---|---|
 | Project | Achuppori (Autonomous Printer), NEC college |
-| Repository | `https://github.com/RamPrasathM-2005/Autonomous-Printer.git`, branch `main` |
+| Repository | `https://github.com/nec-cse-org/Achuppori.git`, branch `main` |
 | Pi | `achuppori@172.29.0.73`, hostname `raspberrypi`, Debian 13, 64-bit |
 | Laptop IP on that day | `172.29.0.74` |
 | Station | Library Print Agent, `AGENT-LIB-804A4B` |

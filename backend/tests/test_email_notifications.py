@@ -276,7 +276,7 @@ def test_payment_email_puts_code_first(monkeypatch):
         "a@example.com", "ORD-1", "WAITING_FOR_OTP", recipient_name="Asha", otp_code="482913",
         document_name="notes.pdf", total_pages=3, copies=1, amount=6.0)
     _, subject, text, html = sent.call_args.args
-    assert subject == "Payment confirmed - Code 482913"
+    assert subject == "Payment confirmed"
     lines = text.splitlines()
     assert lines[0] == "Hello Asha," and lines[2] == "Release code: 482913"
     assert html.index("482913") < html.index("notes.pdf")
@@ -298,3 +298,24 @@ def test_smtp_message_has_deliverability_headers(monkeypatch):
     assert message["Date"] and message["Message-ID"].endswith("@example.com>")
     assert message["Reply-To"] == "helpdesk@example.com"
     assert message["Auto-Submitted"] == "auto-generated"
+
+
+@pytest.mark.parametrize("failure", [False, True])
+def test_smtp_keeps_codes_and_recipients_out_of_logs(monkeypatch, caplog, capsys, failure):
+    caplog.set_level("INFO")
+    address = "recipient@example.invalid"
+    monkeypatch.setattr(settings, "SMTP_USER", "relay@example.invalid")
+    monkeypatch.setattr(settings, "SMTP_PASSWORD", "test")
+    monkeypatch.setattr(settings, "EMAIL_PROVIDER", "smtp")
+    smtp = MagicMock()
+    relay = smtp.return_value.__enter__.return_value
+    if failure:
+        relay.sendmail.side_effect = OSError(f"{address} 482913")
+    monkeypatch.setattr("smtplib.SMTP", smtp)
+    assert EmailService.send_otp(address, "482913") is not failure
+    assert EmailService.send_order_status_notification(
+        address, "ORD-1", "WAITING_FOR_OTP", otp_code="482913") is not failure
+    output = caplog.text + capsys.readouterr().out
+    assert address not in output and "482913" not in output
+    for call in relay.sendmail.call_args_list:
+        assert "482913" not in call.args[2].split("\n\n", 1)[0]

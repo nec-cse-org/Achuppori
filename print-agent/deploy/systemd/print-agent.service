@@ -25,6 +25,9 @@ KillMode=mixed
 SendSIGKILL=yes
 
 # Hardening
+# Git runs outside this service. Keep the station SSH keys out of the agent.
+UMask=0077
+InaccessiblePaths=-/home/pi/.ssh
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=full

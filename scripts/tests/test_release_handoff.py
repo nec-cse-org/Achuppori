@@ -87,10 +87,14 @@ def test_handoff_includes_manual_updater_and_verification(tmp_path, monkeypatch)
         shutil.copyfile(root / 'docs' / name, docs / name)
     for name in ('achuppori-sample.zip','achuppori-backend-sample-linux-amd64.tar','test.apk','verified.txt'):
         (artifacts / name).write_bytes(b'fixture')
+    from scripts import android_release
+    checked = []
+    monkeypatch.setattr(android_release, 'inspect_apk', lambda path, abi: checked.append((path, abi)))
     monkeypatch.setattr(package_update_bundle, 'ROOT', tmp_path)
     monkeypatch.setattr(sys, 'argv', ['package', '--release','sample','--apk',str(artifacts/'test.apk'),
                                      '--verification',str(artifacts/'verified.txt')])
     package_update_bundle.main()
+    assert checked == [(artifacts/'test.apk', android_release.ARM)]
     with zipfile.ZipFile(artifacts/'achuppori-update-bundle-sample.zip') as archive:
         assert archive.read('MANUAL_DEPLOYMENT.md') == (docs/'MANUAL_PRODUCTION_DEPLOYMENT.md').read_bytes()
         assert archive.read('RELEASE-VERIFICATION.txt') == b'fixture'

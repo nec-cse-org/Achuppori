@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../config/help_topics.dart';
@@ -7,7 +8,11 @@ import '../widgets/developer_team.dart';
 import 'about_screen.dart';
 
 class HelpScreen extends StatefulWidget {
-  const HelpScreen({super.key});
+  const HelpScreen({super.key, this.aboutPage = kIsWeb});
+
+  /// Only the website has an About page. The constant default also lets the
+  /// compiler drop that page from the Android and iOS builds.
+  final bool aboutPage;
 
   @override
   State<HelpScreen> createState() => _HelpScreenState();
@@ -59,8 +64,10 @@ class _HelpScreenState extends State<HelpScreen> {
                 _CommonQuestions(onSelected: _show),
                 const SizedBox(height: 40),
                 ..._results(context),
-                _Contact(showAbout: !usesPhoneLayout(context)),
-                if (usesPhoneLayout(context)) ...[
+                _Contact(
+                  showAbout: widget.aboutPage && !usesPhoneLayout(context),
+                ),
+                if (!widget.aboutPage || usesPhoneLayout(context)) ...[
                   const SizedBox(height: 32),
                   const DeveloperTeam(),
                 ],

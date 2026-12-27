@@ -148,3 +148,33 @@ def test_repeat_and_undo_preserve_first_policy(server, tmp_path):
     server('harden-undo', backup)
     assert (tmp_path / 'apache/conf-enabled' / NAME).read_bytes() == (tmp_path / 'bundled.conf').read_bytes()
     assert (tmp_path / 'app/source').stat().st_mode & 0o777 == 0o700
+
+
+@pytest.mark.parametrize("failure", ["syntax", "reload", "verification"])
+def test_full_update_restores_both_apache_configs(server, tmp_path, failure):
+    script = tmp_path / "command.sh"
+    source = script.read_text().split("COMMAND=" + "${1:-help}")[0]
+    script.write_text(source + """
+cache=achuppori-cache-only
+policy=achuppori-deny-sensitive
+echo original > apache/conf-available/$cache.conf
+a2enconf -q "$cache"
+echo disabled > apache/conf-available/$policy.conf
+save_apache
+echo changed > apache/conf-available/$cache.conf
+echo new > apache/conf-available/$policy.conf
+a2enconf -q "$policy"
+if [[ $FAULT == syntax ]]; then
+    echo broken > apache/conf-available/$policy.conf
+    ! apache2ctl -t
+elif [[ $FAULT == reload ]]; then
+    ! systemctl reload apache2
+else
+    systemctl reload apache2
+fi
+restore_apache
+[[ -L apache/conf-enabled/$cache.conf && ! -L apache/conf-enabled/$policy.conf ]]
+[[ $(cat apache/conf-available/$cache.conf) == original ]]
+[[ $(cat apache/conf-available/$policy.conf) == disabled ]]
+""")
+    server(fault=failure)

@@ -69,37 +69,67 @@ class AuthService:
 
     @classmethod
     def send_email_otp(cls, db: Session, email: str, purpose: str = "login") -> str:
-        clean_email, clean_purpose, otp, code_hash = cls._create_email_challenge(db, email, purpose)
-        # Mail delivery takes seconds. Holding the lock here would make every student wait in line.
-        # A slow mail server must not hold every request thread either.
-        sent = False
-        if _email_slots.acquire(timeout=10):
-            try:
-                sent = email_service.send_otp(clean_email, otp, clean_purpose)
-            finally:
-                _email_slots.release()
-        if not sent:
-            from sqlalchemy import update
-            from app.db.models.security_state import EmailChallenge
-            # Withdraw only this code, never a newer one.
-            db.execute(update(EmailChallenge).where(EmailChallenge.email == clean_email,
-                EmailChallenge.code_hash == code_hash).values(consumed=True))
+        from sqlalchemy import delete
+        from sqlalchemy.exc import IntegrityError
+        from app.db.models.security_state import EmailChallenge, SecurityCounter
+        from app.utils.crypto import hash_release_code
+
+        # Reserve one delivery per address across API processes. A crashed sender
+        # loses its lease automatically. No database lock is held during SMTP.
+        address = email.strip().lower()
+        key = hash_token("otp-delivery:" + address)
+        owner = secrets.randbelow(2**31 - 1) + 1
+        now = datetime.now(timezone.utc)
+        db.execute(delete(SecurityCounter).where(SecurityCounter.key == key,
+                                                  SecurityCounter.expires_at <= now))
+        db.add(SecurityCounter(key=key, count=owner, expires_at=now + timedelta(minutes=2)))
+        try:
             db.commit()
-            raise AppException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                error_code="EMAIL_DELIVERY_FAILED",
-                message="Could not send the verification email. Please try again shortly."
-            )
-        return otp
+        except IntegrityError:
+            db.rollback()
+            raise AppException(429, "RATE_LIMIT_EXCEEDED", "A code is already being sent. Please wait.")
+
+        release = delete(SecurityCounter).where(SecurityCounter.key == key, SecurityCounter.count == owner)
+        try:
+            address, purpose, otp = cls._create_email_challenge(db, address, purpose)
+            sent = False
+            if _email_slots.acquire(timeout=10):
+                try:
+                    sent = email_service.send_otp(address, otp, purpose)
+                except Exception:
+                    # A relay error can contain message contents.
+                    sent = False
+                finally:
+                    _email_slots.release()
+            # Publish only after successful delivery, in the same transaction
+            # that releases this request's lease. Failed resends keep the old code.
+            if not sent or db.execute(release).rowcount != 1:
+                raise AppException(503, "EMAIL_DELIVERY_FAILED",
+                                   "Could not send the verification email. Please try again shortly.")
+            record = db.get(EmailChallenge, address)
+            if record is None:
+                record = EmailChallenge(email=address)
+                db.add(record)
+            record.code_hash = hash_release_code("email:" + address + ":" + otp)
+            record.purpose = purpose
+            record.expires_at = datetime.now(timezone.utc) + timedelta(minutes=5)
+            record.attempts = 0
+            record.consumed = False
+            db.commit()
+            return otp
+        except Exception:
+            db.rollback()
+            db.execute(release)
+            db.commit()
+            raise
 
     @classmethod
     @serialized_email_operation
-    def _create_email_challenge(cls, db: Session, email: str, purpose: str) -> Tuple[str, str, str, str]:
+    def _create_email_challenge(cls, db: Session, email: str, purpose: str) -> Tuple[str, str, str]:
         clean_email = email.strip().lower()
         clean_purpose = (purpose or "login").lower().strip()
         if clean_purpose not in {"login", "signup"}:
             raise AppException(422, "VALIDATION_ERROR", "Invalid verification purpose.")
-        now = datetime.now(timezone.utc)
         # Check existing user registration status
         existing_user = db.query(User).filter(User.email == clean_email).first()
 
@@ -126,24 +156,9 @@ class AuthService:
                     message="An account with this email address already exists. Please sign in."
                 )
 
-        now = datetime.now(timezone.utc)
-        from app.db.models.security_state import EmailChallenge
         from app.utils.rate_limit import auth_limiter
-        from app.utils.crypto import hash_release_code
         auth_limiter.check(('email-send', clean_email), 3, 300, db=db)
-        otp = f"{secrets.randbelow(900000) + 100000}"
-        record = db.get(EmailChallenge, clean_email)
-        if record is None:
-            record = EmailChallenge(email=clean_email)
-            db.add(record)
-        code_hash = hash_release_code('email:' + clean_email + ':' + otp)
-        record.code_hash = code_hash
-        record.purpose = clean_purpose
-        record.expires_at = now + timedelta(minutes=5)
-        record.attempts = 0
-        record.consumed = False
-        db.commit()
-        return clean_email, clean_purpose, otp, code_hash
+        return clean_email, clean_purpose, f"{secrets.randbelow(900000) + 100000}"
 
     @classmethod
     def verify_email_otp(cls, email: str, otp: str, consume: bool = True, purpose: str = None, db: Session = None) -> bool:
