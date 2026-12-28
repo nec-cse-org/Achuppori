@@ -363,7 +363,7 @@ class CupsService:
                     info = queue_attributes(conn, name, info)
                     uri = info.get("device-uri", "")
                     # Reuse the same device observation for state and admin diagnostics.
-                    problems = printer_problems(info, force=force)
+                    problems = printer_problems(info, force=force, check_connection=not self.mock_mode)
                     state_num = info.get("printer-state", 3)
                     state_str = "READY"
                     if state_num == 4:

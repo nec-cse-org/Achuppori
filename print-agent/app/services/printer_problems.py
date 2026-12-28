@@ -96,6 +96,9 @@ def heartbeat_diagnostic(attrs, problems=None):
     other = [str(r) for r in reasons if r != "none" and not problems_from_reasons([r])]
     if problems is None:
         problems = printer_problems(attrs)
+    if any(p["key"] == "offline" and p["severity"] == ERROR for p in problems):
+        # CUPS can retain both keywords and free text from the last successful contact.
+        return "offline"
     labels = [problem["key"].replace("_", "-") for problem in problems]
     message = attrs.get("printer-state-message") or ""
     # Don't send a stale driver message back to Admin after the device cleared the jam.
@@ -131,9 +134,12 @@ def problems_from_markers(attrs):
     return [_problem(key) for key in ORDER if key in keys]
 
 
-def printer_problems(attrs, force=False):
+def printer_problems(attrs, force=False, *, check_connection=True):
     """All problems for one printer's CUPS attributes, most urgent first."""
-    from app.services.printer_health import device_media_status
+    from app.services.printer_health import device_media_status, reachable
+    # An unreachable device cannot confirm a cached jam or its recovery.
+    if check_connection and reachable(attrs.get("device-uri"), force) is False:
+        return [_problem("offline")]
     raw = attrs.get("printer-state-reasons") or []
     reasons = raw.replace(",", " ").split() if isinstance(raw, str) else list(raw)
     message = str(attrs.get("printer-state-message") or "").lower()
@@ -172,16 +178,13 @@ class PrinterProblemService:
         from app.services.cups_service import cups_service
         if not cups_service.has_pycups:
             return []
-        from app.services.printer_health import queue_attributes, reachable
+        from app.services.printer_health import queue_attributes
         conn = cups_service.cups.Connection(host=config.CUPS_SERVER)
         result = []
         for name, info in conn.getPrinters().items():
             if not cups_service.mock_mode and not cups_service.is_physical_uri(info.get("device-uri")):
                 continue
             attrs = queue_attributes(conn, name, info)
-            if not cups_service.mock_mode and reachable(attrs.get("device-uri")) is False:
-                reasons = _as_list(attrs.get("printer-state-reasons"))
-                attrs["printer-state-reasons"] = reasons + ["offline-error"]
             result.append((name, attrs))
         return result
 
@@ -198,7 +201,7 @@ class PrinterProblemService:
             raise RuntimeError("Cannot read printer status") from exc
         report = []
         for queue, attrs in printers:
-            problems = printer_problems(attrs)
+            problems = printer_problems(attrs, check_connection=not config.MOCK_CUPS)
             if not problems:
                 continue
             name = str(attrs.get("printer-info") or "").strip() or queue

@@ -200,6 +200,8 @@ Re-add only the required printers using section 4. Reuse the correct disabled Ad
 
 A station update installs the service and creates the recovery table in the existing local SQLite journal automatically. Keep the storage directory when updating. No extra settings are needed for IPP checks. A forced check before submission bypasses cached media results. A paused queue stays paused.
 
+When the print port is unreachable, the station reports OFFLINE and hides stale CUPS warnings. A recorded jam remains pending. Once the printer reconnects, a jam still reported by CUPS blocks printing until the device confirms readiness. An idle CUPS queue alone cannot clear the warning.
+
 For raw socket queues the agent checks IPP on port 631 first. Optional SNMP fallback requires the `snmp` package and `PRINTER_SNMP_ENABLED=true`. Configure read-only SNMP access in the service user's private Net-SNMP configuration. Prefer authenticated SNMPv3. Set up credentials outside the repository. Leave this option off if unsupported.
 
 Recovery mail is optional and independent of backend fault alerts. In the station's private `.env`, set `RECOVERY_SMTP_HOST`, `RECOVERY_SMTP_PORT` (default 587), `RECOVERY_MAIL_FROM` and `RECOVERY_MAIL_TO`. For authenticated STARTTLS also set `RECOVERY_SMTP_USER` and `RECOVERY_SMTP_PASSWORD`. Leave the host blank to disable mail. Keep the file mode at 0600. After editing, run `sudo achuppori-agent restart` while idle, then `achuppori-agent status`.

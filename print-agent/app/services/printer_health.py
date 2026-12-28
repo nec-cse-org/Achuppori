@@ -40,6 +40,9 @@ def reachable(uri, force=False):
         if len(_cache) >= 128:
             _cache.clear()
         _cache[uri] = (now, result)
+        if not result:
+            # Reconnecting must not reuse a pre-disconnect ready reading.
+            _media_observations.pop(uri, None)
     return result
 
 
@@ -126,15 +129,14 @@ def device_media_status(uri, force=False):
 
 
 def observe(info, force=False, problems=None):
-    uri = info.get('device-uri', '')
-    if reachable(uri, force) is False:
-        return 'OFFLINE', 'Printer offline. Reconnect or turn on the printer.'
     from app.services.printer_problems import printer_problems
     if problems is None:
         problems = printer_problems(info, force=force)
     for problem in problems:
         if problem["severity"] == "error":
-            state = {"offline": "OFFLINE", "out_of_paper": "OUT_OF_PAPER", "paused": "STOPPED"}.get(problem["key"], "ERROR")
+            if problem["key"] == "offline":
+                return 'OFFLINE', 'Printer offline. Reconnect or turn on the printer.'
+            state = {"out_of_paper": "OUT_OF_PAPER", "paused": "STOPPED"}.get(problem["key"], "ERROR")
             return state, problem["label"]
     return ("BUSY" if info.get("printer-state") == 4 else "READY"), None
 

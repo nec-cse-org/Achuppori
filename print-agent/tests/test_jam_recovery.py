@@ -21,6 +21,49 @@ def socket_queue(monkeypatch):
             "printer-state-reasons": ["media-jam-error"], "printer-state-message": "Paper jam"}
 
 
+@pytest.mark.parametrize("scheme", ["socket", "ipp", "ipps"])
+def test_stale_jam_during_disconnect_and_reconnect(monkeypatch, socket_queue, scheme):
+    from app.services.backend_client import job_journal
+    from app.services.printer_problems import PrinterProblemService
+
+    if scheme != "socket":
+        socket_queue["device-uri"] = f"{scheme}://192.168.1.10/ipp/print"
+    socket_queue["printer-state-reasons"] = ["media-jam-warning"]
+    monkeypatch.setattr(config, "MOCK_CUPS", False)
+    monkeypatch.setattr(cups_service, "mock_mode", False)
+    monkeypatch.setattr(cups_service, "has_pycups", True)
+    monkeypatch.setattr(cups_service, "cups", Mock())
+    conn = cups_service.cups.Connection.return_value
+    conn.getPrinters.return_value = {"Laser": socket_queue}
+    conn.getPrinterAttributes.return_value = {}
+    monkeypatch.setattr("app.services.printer_discovery.printer_discovery.scan", Mock(return_value=[]))
+    online = Mock(return_value=True)
+    probe = Mock(return_value=None)
+    monkeypatch.setattr(health, "reachable", online)
+    monkeypatch.setattr(health, "device_media_status", probe)
+    tracker = recovery.JamRecovery(job_journal)
+
+    def poll():
+        row, = cups_service.get_detected_printers(force=True)
+        tracker.annotate([row])
+        return row["status"], row["diagnostic"]
+
+    assert poll() == ("ERROR", "paper-jam; Paper jam")
+    online.return_value = False
+    probe.reset_mock()
+    assert poll() == ("OFFLINE", "offline")
+    assert PrinterProblemService().current()[0]["problems"][0]["key"] == "offline"
+    probe.assert_not_called()
+    # The pending jam survives an offline heartbeat and a service restart.
+    tracker = recovery.JamRecovery(job_journal)
+    with job_journal.connect() as db:
+        assert db.execute("SELECT jammed FROM jam_state WHERE jammed=1").fetchone()
+    online.return_value = True
+    assert poll()[0] == "ERROR"
+    probe.return_value = "ready"
+    assert poll() == ("READY", "Paper path cleared")
+
+
 def test_kiosk_and_heartbeat_recover_without_restart(monkeypatch, socket_queue):
     clock = Mock(return_value=1)
     monkeypatch.setattr(health, "time", Mock(monotonic=clock))
