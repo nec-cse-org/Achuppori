@@ -8,6 +8,10 @@ __pycache__/
 *.pyo
 *.pyd
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
+htmlcov/
+coverage/
 *.egg-info/
 .coverage
 
@@ -26,6 +30,22 @@ frontend/.pub/
 # Auto-generated at runtime by start_tunnel.sh — contains live Cloudflare URL
 frontend/lib/config/active_tunnel.dart
 
+# Only web, Android and iOS are shipped. Flutter can recreate desktop runners.
+/frontend/linux/
+/frontend/macos/
+/frontend/windows/
+
+# Retired files from older checkouts. Keep active services and kiosk assets visible.
+/frontend/lib/services/print_agent_service.dart
+/frontend/lib/services/razorpay_platform_web.dart
+/frontend/lib/services/razorpay_stub.dart
+/frontend/lib/services/session_store_stub.dart
+/frontend/lib/services/session_store_web.dart
+/frontend/lib/widgets/workflow_stepper.dart
+/print-agent/app/templates/kiosk.html
+/print-agent/app/static/kiosk.css
+/print-agent/app/static/kiosk.js
+
 # Python Virtual Environments
 venv/
 .venv/
@@ -37,6 +57,13 @@ env/
 *.env
 .env.*
 !.env.example
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.key
+*.pem
+key.properties
 
 # Local storage and databases
 storage/
@@ -47,6 +74,7 @@ storage/
 # Agent configurations
 .agents/
 .agent/
+/.claude/worktrees/
 
 # System & IDE files
 .DS_Store
@@ -55,6 +83,10 @@ Thumbs.db
 .vscode/
 *.swp
 *.swo
+*.tmp
+*.bak
+*.orig
+*.rej
 
 # Local Binaries
 bin/
@@ -65,7 +97,7 @@ logs/
 *.log
 print-agent/state/
 
-# Markdown documentation: only root README.md is tracked
+# Keep the project guides and documentation under docs/
 *.md
 **/*.md
 !/AGENTS.md
@@ -75,6 +107,10 @@ print-agent/state/
 # Downloads and local builds
 downloads/
 *.apk
+*.aab
+*.apks
+*.ipa
+*.symbols
 .kotlin/
 frontend/android/.kotlin/
 
@@ -111,7 +147,17 @@ graphify-out/
 !/deploy/apache/achuppori-maintenance.conf
 backups/
 release-artifacts/
-docs/Autonomous_Printer_Architecture_and_Developer_Handbook.pdf
+
+# Local exports, including the expo guide and project documentation
+/output/
+/docs/*.pdf
+/docs/*.docx
+
+# Machine-specific startup helpers
+/start.ps1
+/start.bat
+/start_all.bat
+/start_without_agent.bat
 
 # Archived Android releases
 /apk-archive/
@@ -119,11 +165,9 @@ docs/Autonomous_Printer_Architecture_and_Developer_Handbook.pdf
 
 # Launch videos and local renders
 brag-output*/
-output/video/
 
 # Local browser verification artifacts
 .playwright-cli/
-output/playwright/
 # Local release handoff notes
 /docs/HANDOFF_NEXT_RELEASE.md
 

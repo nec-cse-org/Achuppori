@@ -3,4 +3,4 @@
 __pycache__/
 storage/
 .env
-.env.example
+!.env.example
