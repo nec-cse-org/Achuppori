@@ -129,3 +129,6 @@ output/playwright/
 
 /tmp/
 /.codex-attachments/
+
+# Local hardware designs and fabrication files
+/hardware/
