@@ -71,7 +71,8 @@ def test_kiosk_and_heartbeat_recover_without_restart(monkeypatch, socket_queue):
     probe = Mock(side_effect=subprocess.TimeoutExpired("ipptool", 3))
     monkeypatch.setattr(health.subprocess, "run", probe)
     monkeypatch.setattr(config, "MOCK_CUPS", False)
-    monkeypatch.setattr("app.services.printer_discovery.printer_discovery.provision", Mock())
+    # Keep ippfind out of the shared subprocess mock when PyCUPS is installed.
+    monkeypatch.setattr("app.services.printer_discovery.printer_discovery", Mock())
     def rows():
         return [dict(cups_printer_name="Laser", device_uri=socket_queue["device-uri"],
                      status=health.observe(socket_queue)[0], diagnostic=heartbeat_diagnostic(socket_queue))]
