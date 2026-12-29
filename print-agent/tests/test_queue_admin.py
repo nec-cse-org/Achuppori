@@ -14,7 +14,8 @@ def station(tmp_path, monkeypatch):
     monkeypatch.setattr('builtins.input', lambda _: 'REMOVE')
     queues = {'Laser': True, 'Desk': False}
     cups = Mock()
-    cups.getPrinters.side_effect = lambda: dict(queues)
+    cups.getPrinters.side_effect = lambda: {
+        name: {'device-uri': f'usb://device/{name}'} for name in queues}
     cups.getPrinterAttributes.side_effect = lambda name: {
         'printer-is-accepting-jobs': queues[name], 'sides-supported': ['one-sided']}
     cups.getJobs.return_value = {}
@@ -39,6 +40,66 @@ def station(tmp_path, monkeypatch):
 
     monkeypatch.setattr(admin, 'command', run)
     return cups, queues, calls, driver
+
+
+def test_remove_one_preserves_other_queue_and_marker(station):
+    cups, queues, calls, _ = station
+    duplex.DISABLED.mkdir()
+    for name in queues:
+        duplex.disabled_marker(name).touch()
+    admin.remove_queues(cups, 'Laser')
+    assert queues == {'Desk': False}
+    assert not duplex.disabled_marker('Laser').exists()
+    assert duplex.disabled_marker('Desk').exists()
+    admin.check_assignments.assert_called_once_with('Laser')
+    assert [c for c in calls if c[0] != 'systemctl'] == [
+        ('cupsreject', '-h', admin.SOCKET, 'Laser'),
+        ('lpadmin', '-h', admin.SOCKET, '-x', 'Laser')]
+    assert calls[-1] == ('systemctl', 'start', admin.SERVICE)
+
+
+def test_remove_one_never_falls_back_to_all(station, monkeypatch):
+    cups, queues, calls, _ = station
+    monkeypatch.setattr('builtins.input', lambda _: 'no')
+    with pytest.raises(SystemExit, match='Cancelled'):
+        admin.remove_queues(cups, 'Laser')
+    with pytest.raises(SystemExit, match='Unknown queue'):
+        admin.remove_queues(cups, 'Missing')
+    for name in ['', '-x', '../Desk']:
+        with pytest.raises(ValueError, match='Invalid CUPS'):
+            admin.remove_queues(cups, name)
+    assert not calls and len(queues) == 2
+
+
+def test_remove_one_aborts_if_target_changed(station):
+    cups, queues, calls, _ = station
+    initial = cups.getPrinters()
+    changed = {**initial, 'Laser': {'device-uri': 'usb://device/replacement'}}
+    cups.getPrinters.side_effect = [initial, changed, changed]
+    with pytest.raises(SystemExit, match='Printer changed'):
+        admin.remove_queues(cups, 'Laser')
+    assert not any(c[0] == 'lpadmin' for c in calls)
+    assert queues == {'Laser': True, 'Desk': False}
+    assert calls[-1] == ('systemctl', 'start', admin.SERVICE)
+
+
+def test_only_selected_assignment_blocks_removal(monkeypatch):
+    import requests
+    status = Mock(status_code=200)
+    status.json.return_value = {'status': 'OK', 'assignments': [{'cups_printer_name': 'desk'}]}
+    pending = Mock(status_code=200)
+    pending.json.return_value = []
+    monkeypatch.setattr(requests, 'post', Mock(return_value=status))
+    monkeypatch.setattr(requests, 'get', Mock(return_value=pending))
+    admin.check_assignments('Laser')
+    with pytest.raises(SystemExit, match='Disable Desk'):
+        admin.check_assignments('Desk')
+    pending.json.return_value = [{'jobId': 'job'}]
+    with pytest.raises(SystemExit, match='empty release queue'):
+        admin.check_assignments('Laser')
+    status.json.return_value['assignments'] = [{}]
+    with pytest.raises(SystemExit, match='Cannot verify'):
+        admin.check_assignments('Laser')
 
 
 def test_remove_queues_preserves_install_and_restarts(station, tmp_path):

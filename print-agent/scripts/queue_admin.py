@@ -26,7 +26,7 @@ def check_idle(cups):
     check_journal(AGENT)
 
 
-def check_assignments():
+def check_assignments(queue=None):
     # A heartbeat without printer inventory leaves the server mappings intact.
     # Enabled assignments would recreate removed IPP queues at the next poll.
     import requests
@@ -38,8 +38,17 @@ def check_assignments():
         response = requests.post(url + '/heartbeat', headers=headers, timeout=8, allow_redirects=False,
                                  json={'printerState': 'OFFLINE', 'paperState': 'UNKNOWN'})
         data = response.json() if response.status_code == 200 else {}
-        if data.get('status') != 'OK' or data.get('assignments') != []:
+        assignments = data.get('assignments')
+        if data.get('status') != 'OK' or not isinstance(assignments, list):
+            raise SystemExit('Cannot verify station assignments. Check the server connection.')
+        if queue is None and assignments:
             raise SystemExit('Disable all printer mappings for this station in Admin and verify connectivity.')
+        for item in assignments:
+            name = item.get('cups_printer_name')
+            if not isinstance(name, str) or not name.strip():
+                raise SystemExit('Cannot verify station assignments. Check the printer names in Admin.')
+            if name.strip().casefold() == queue.casefold():
+                raise SystemExit(f'Disable {queue} in Admin before removing its local queue.')
         jobs = requests.get(url + '/jobs', headers=headers, timeout=8, allow_redirects=False)
         if jobs.status_code != 200 or jobs.json() != []:
             raise SystemExit('Cannot confirm an empty release queue. Check station jobs in Admin.')
@@ -88,27 +97,47 @@ def maintenance(cups, queues):
                 command('systemctl', 'start', SERVICE)
 
 
-def remove_all(cups):
-    queues = sorted(validate_queue(name) for name in cups.getPrinters())
+def remove_queues(cups, queue):
+    installed = cups.getPrinters()
+    if queue is not None:
+        validate_queue(queue)
+        if queue not in installed:
+            raise SystemExit('Unknown queue. Check lpstat -p for the exact name.')
+        queues = [queue]
+    else:
+        queues = sorted(validate_queue(name) for name in installed)
     if not queues:
         print('No local queues.')
         return
     check_idle(cups)
-    print('Local CUPS queues:', ', '.join(queues))
-    print('Disable all printer mappings for this station in Admin first.')
-    if input('Type REMOVE to delete these queues and their driver settings: ') != 'REMOVE':
+    if queue is None:
+        print('Local CUPS queues:', ', '.join(queues))
+        print('Disable all printer mappings for this station in Admin first.')
+        prompt = 'Type REMOVE to delete these queues and their driver settings: '
+    else:
+        prompt = f'Type REMOVE to delete the local queue {queue} and its driver settings: '
+    if input(prompt) != 'REMOVE':
         raise SystemExit('Cancelled.')
     with maintenance(cups, queues):
-        check_assignments()
-        if sorted(cups.getPrinters()) != queues:
+        check_assignments(queue)
+        current = cups.getPrinters()
+        if queue is None and sorted(current) != queues:
             raise SystemExit('Printer list changed. Review the queues again.')
         for name in queues:
+            # A queue can be repointed while the operator is confirming removal.
+            if name not in current or current[name].get('device-uri') != installed[name].get('device-uri'):
+                raise SystemExit('Printer changed. Review the queue again.')
             check_idle(cups)
             command('lpadmin', '-h', SOCKET, '-x', name)
             duplex.disabled_marker(name).unlink(missing_ok=True)
             print('Removed', name)
-        if cups.getPrinters():
+        remaining = cups.getPrinters()
+        if remaining and (queue is None or queue in remaining):
             raise SystemExit('Queues remain. Check for automatic CUPS discovery.')
+
+
+def remove_all(cups):
+    remove_queues(cups, None)
 
 
 def set_duplex(cups, name, enable):
@@ -157,12 +186,14 @@ if __name__ == '__main__':
     try:
         connection = cups.Connection(host=SOCKET)
         match sys.argv[1:]:
+            case ['remove', queue]:
+                remove_queues(connection, queue)
             case ['remove-all']:
                 remove_all(connection)
             case ['duplex', queue, ('enable' | 'disable') as mode]:
                 set_duplex(connection, queue, mode == 'enable')
             case _:
-                raise SystemExit('Use remove-all or duplex QUEUE enable|disable.')
+                raise SystemExit('Use remove QUEUE, remove-all or duplex QUEUE enable|disable.')
     except subprocess.CalledProcessError as exc:
         raise SystemExit(f'{exc.cmd[0]} failed: {exc.stderr.strip()}') from None
     except (ValueError, OSError, RuntimeError, sqlite3.Error, cups.IPPError, subprocess.TimeoutExpired) as exc:

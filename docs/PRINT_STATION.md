@@ -185,6 +185,16 @@ sudo achuppori-agent duplex Toshiba_e-STUDIO_2329A disable
 
 Enabling makes two-sided orders available on supported hardware. Single-sided remains the default. The command reads the driver's options, checks a recognized installable duplexer or advertised two-sided support, and refuses an unknown capability. Disabling also blocks two-sided jobs in the agent, even if a driver continues to advertise duplex. Verify Admin after the next heartbeat and test with two pages before enabling customer access. For a monochrome printer, confirm **Colour printer** is off.
 
+**Remove one local queue.** Disable the selected printer in Admin first so the agent cannot recreate it. Keep the station online and idle. Use the exact name from `lpstat -p`.
+
+```bash
+lpstat -p
+sudo achuppori-agent remove QUEUE
+lpstat -p
+```
+
+Replace `QUEUE` with the printer name. Confirm the displayed name and type `REMOVE`. The agent briefly stops during maintenance. Other queues and Admin records stay intact. The printer may still appear as a nearby device in discovery.
+
 **Remove all local queues.** Disable every printer mapped to this station in Admin first. Enabled IPP mappings can recreate queues. Keep the Pi connected to the server. This command is for a dedicated station only.
 
 ```bash
