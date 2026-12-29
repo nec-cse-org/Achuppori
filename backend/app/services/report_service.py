@@ -339,6 +339,9 @@ class ReportService:
         total_sheets = pages * copies
         if is_duplex:
             total_sheets = ((pages + 1) // 2) * copies
+            if print_settings_dict.get("items") and print_settings_dict.get("output_pages"):
+                # A combined order already holds every copy and blank back.
+                total_sheets = (print_settings_dict["output_pages"] + 1) // 2
 
         dept_id = dept.id if dept else (user.department_id if user else None)
         dept_name = dept.name if dept else (user.department if user and user.department else (order.department if order and order.department else "General"))
@@ -521,7 +524,10 @@ class ReportService:
                 message=f"Print job '{job_id}' not found.",
             )
         job, order, doc, user, printer, dept = record
-        return ReportService._format_job_detail(job, order, doc, user, printer, dept)
+        from app.services.queue_control import needs_decision
+        detail = ReportService._format_job_detail(job, order, doc, user, printer, dept)
+        detail.needs_decision = needs_decision(db, job)
+        return detail
 
     @staticmethod
     def generate_printer_level_reports(

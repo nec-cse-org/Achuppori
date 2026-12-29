@@ -130,6 +130,7 @@ def test_demo_printer_states_report_matching_problems(monkeypatch, tmp_path):
         {"queue": f"Q_{state}", "label": state, "colour": False, "duplex": True, "state": state, "outcome": "completed"}
         for state in expected]}}}))
     monkeypatch.setenv("DEMO_CONTROL", str(control))
+    monkeypatch.setattr("app.config.config.MOCK_CUPS", True)  # As the demo starts its stations.
     monkeypatch.setenv("AGENT_ID", "DEMO-T")
     from app.services.printer_monitor import PrinterMonitor
     monkeypatch.setattr(PrinterMonitor, "get_printer_status", PrinterMonitor.get_printer_status)

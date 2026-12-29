@@ -312,7 +312,7 @@ class OrderService:
         target_combined_path.parent.mkdir(parents=True, exist_ok=True)
 
 
-        from app.utils.parser_sandbox import run_parser, MAX_OUTPUT
+        from app.utils.parser_sandbox import ParserBusyError, run_parser, MAX_OUTPUT
         from app.services.storage_budget import reserve, release, settle
         reservation = reserve(db, MAX_OUTPUT, user_id, session_token, maximum=MAX_OUTPUT)
         reservation.document_id = combined_doc_id
@@ -320,10 +320,12 @@ class OrderService:
         db.commit()
         try:
             page_count = run_parser({'operation': 'merge', 'items': documents_for_merge}, target_combined_path)['pages']
-        except (ValueError, TimeoutError):
+        except (ValueError, TimeoutError) as exc:
             target_combined_path.unlink(missing_ok=True)
             release(db, reservation)
             db.commit()
+            if isinstance(exc, ParserBusyError):
+                raise AppException(429, 'UPLOAD_BUSY', 'Document processing is busy. Please try again shortly.')
             raise AppException(400, 'DOCUMENT_PROCESSING_FAILED', 'Document processing failed or exceeded its limits.')
 
         file_bytes = target_combined_path.read_bytes()

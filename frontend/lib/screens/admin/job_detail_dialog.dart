@@ -20,6 +20,7 @@ class JobDetailDialog extends StatefulWidget {
 class _JobDetailDialogState extends State<JobDetailDialog> {
   bool _isLoading = false;
   bool _isRetrying = false;
+  bool _isResolving = false;
   String? _errorMessage;
   Map<String, dynamic>? _job;
 
@@ -28,6 +29,50 @@ class _JobDetailDialogState extends State<JobDetailDialog> {
     return status == 'FAILED' ||
         status == 'FINAL_FAILED' ||
         status == 'CANCELLED';
+  }
+
+  bool get _needsDecision => _job?['needs_decision'] == true;
+
+  Future<void> _handleResolveJob({required bool printed}) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AdminDialog(
+        title: Text(printed ? 'Mark as printed?' : 'Refund this order?'),
+        content: Text('Order ${_job?['order_id'] ?? widget.jobId}'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(printed ? 'Mark printed' : 'Refund'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _isResolving = true);
+    String message;
+    var success = true;
+    try {
+      await AdminApiService.resolvePrintJob(widget.jobId, printed: printed);
+      message = printed ? 'Job marked as printed.' : 'Refund requested.';
+    } catch (e) {
+      success = false;
+      message = e.toString().replaceFirst('Exception: ', '');
+    }
+    if (!mounted) return;
+    setState(() => _isResolving = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      AdminToast(
+        width: MediaQuery.sizeOf(context).width >= 480 ? 420 : null,
+        content: Text(message),
+        backgroundColor: success ? AppTheme.success : AppTheme.danger,
+      ),
+    );
+    _loadJob();
   }
 
   Future<void> _handleRetryJob() async {
@@ -97,7 +142,10 @@ class _JobDetailDialogState extends State<JobDetailDialog> {
       'error_code',
       'mime_type',
     ];
-    if (_job == null || detailFields.any((key) => !_job!.containsKey(key))) {
+    // Lists do not say whether an unfinished print needs a staff decision.
+    if (_job == null ||
+        _job!['status'] == 'PRINTING' ||
+        detailFields.any((key) => !_job!.containsKey(key))) {
       _loadJob();
     }
   }
@@ -287,6 +335,13 @@ class _JobDetailDialogState extends State<JobDetailDialog> {
               const SizedBox(height: 16),
             ],
 
+            if (_needsDecision) ...[
+              const AdminAlert(
+                child: Text('Print not confirmed. Check the printer.'),
+              ),
+              const SizedBox(height: 16),
+            ],
+
             // Section 1: Print & Document Specifications
             _buildSectionCard('Document', Icons.description_outlined, [
               _buildInfoRow('Document Name', _job?['document_name'] ?? '-'),
@@ -425,6 +480,20 @@ class _JobDetailDialogState extends State<JobDetailDialog> {
         ),
       ),
       actions: [
+        if (_needsDecision) ...[
+          OutlinedButton(
+            onPressed: _isResolving
+                ? null
+                : () => _handleResolveJob(printed: false),
+            child: const Text('Refund'),
+          ),
+          OutlinedButton(
+            onPressed: _isResolving
+                ? null
+                : () => _handleResolveJob(printed: true),
+            child: const Text('Mark printed'),
+          ),
+        ],
         if (_canRetryJob()) ...[
           OutlinedButton.icon(
             onPressed: _isRetrying ? null : _handleRetryJob,

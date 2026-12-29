@@ -109,6 +109,7 @@ class PrintService:
             "printer_id": state.get("printer_name"), "device_id": config.AGENT_ID,
             "department_id": state.get("department_id"),
             "previous_state": previous.get("status"), "state": state.get("status"),
+            "error_code": state.get("error_code"),
         })
 
     def execute_print_job(self, job: Dict[str, Any]) -> bool:

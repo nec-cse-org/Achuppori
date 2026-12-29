@@ -19,7 +19,8 @@ RestartSec=5s
 # Low-memory and process protection for Raspberry Pi 3 Model B (1GB RAM)
 MemoryMax=450M
 MemoryHigh=350M
-CPUQuota=85%
+# Percent of one core; the Pi has four. The rest stays free for CUPS and the touchscreen.
+CPUQuota=150%
 TimeoutStopSec=15
 KillMode=mixed
 SendSIGKILL=yes

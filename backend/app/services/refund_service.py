@@ -231,6 +231,8 @@ class RefundService:
     @staticmethod
     def request_refund(db: Session, order_id: str, reason: str = "Print failed", amount=None) -> Refund:
         """Add a unique refund intent to the caller's transaction, without I/O or commit."""
+        # A long printer error must not stop the refund: the column keeps 255 characters.
+        reason = str(reason)[:255]
         # Callers can mark a job/order failed in this same transaction with
         # autoflush disabled. Persist those changes before refreshing locks.
         db.flush()

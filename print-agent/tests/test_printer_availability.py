@@ -185,3 +185,27 @@ def test_socket_jam_checks_same_printer_over_ipp(monkeypatch, reason, expected):
     assert attrs["device-uri"] == "socket://192.168.1.10:9100"
     assert observe(attrs)[0] == expected
     assert run.call_count == 1
+
+
+def test_release_never_searches_the_network(monkeypatch):
+    """A code entered at the kiosk must not wait for printer discovery."""
+    from app.config import config
+    from app.services.backend_client import BackendClient
+    from app.services.cups_service import cups_service
+    monkeypatch.setattr(config, 'MOCK_CUPS', False)
+    monkeypatch.setattr(cups_service, 'mock_mode', False)
+    monkeypatch.setattr(cups_service, 'has_pycups', True)
+    monkeypatch.setattr(cups_service, 'cups', Mock())
+    cups_service.cups.Connection.return_value.getPrinters.return_value = {
+        'Desk': {'device-uri': 'socket://192.168.1.23:9100', 'printer-state': 3}}
+    probe = Mock(return_value=True)
+    monkeypatch.setattr('app.services.printer_health.reachable', probe)
+    discovery = PrinterDiscovery()
+    discovery.scan = Mock()
+    monkeypatch.setattr('app.services.printer_discovery.printer_discovery', discovery)
+    client = BackendClient()
+    client.session = Mock()
+    client.session.post.return_value = Mock(status_code=200, json=lambda: {'status': 'OK', 'assignments': []})
+    assert client.refresh_station(force=True) == 'READY'
+    discovery.scan.assert_not_called()
+    assert probe.call_args.args[1] is True  # The printer itself is still checked freshly.

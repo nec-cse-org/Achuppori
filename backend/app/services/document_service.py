@@ -8,8 +8,6 @@ from fastapi import UploadFile, status
 from sqlalchemy.orm import Session
 from pypdf import PdfReader
 from PIL import Image
-import threading
-from functools import wraps
 from starlette.concurrency import run_in_threadpool
 
 from app.config.settings import settings
@@ -20,27 +18,15 @@ from app.utils.crypto import compute_file_sha256
 from app.utils.file_security import validate_file_content, generate_safe_filename
 from app.services.storage_service import storage_service
 
-_inspection_slots = threading.BoundedSemaphore(2)
-
-
-def bounded_inspection(function):
-    @wraps(function)
-    def inspect(*args, **kwargs):
-        if not _inspection_slots.acquire(blocking=False):
-            raise AppException(429, "UPLOAD_BUSY", "Document processing is busy. Please try again shortly.")
-        try:
-            return function(*args, **kwargs)
-        finally:
-            _inspection_slots.release()
-    return inspect
 
 class DocumentService:
     @staticmethod
-    @bounded_inspection
     def inspect_and_count_pages(file_path: Path, mime_type: str) -> int:
-        from app.utils.parser_sandbox import run_parser
+        from app.utils.parser_sandbox import ParserBusyError, run_parser
         try:
             return run_parser({'operation': 'inspect', 'path': Path(file_path), 'mime': mime_type})['pages']
+        except ParserBusyError:
+            raise AppException(429, "UPLOAD_BUSY", "Document processing is busy. Please try again shortly.")
         except (ValueError, TimeoutError):
             from app.utils.security_events import emit
             emit("parser_failed")
@@ -123,6 +109,10 @@ class DocumentService:
             if temp_file_path.exists():
                 temp_file_path.unlink()
             raise e
+
+        # The database keeps 255 characters. Shorten the name, not the extension.
+        if len(original_filename) > 255:
+            original_filename = os.path.splitext(original_filename)[0][:255 - len(extension)] + extension
 
         # Compute SHA-256 hash
         sha256_hash = compute_file_sha256(str(temp_file_path))

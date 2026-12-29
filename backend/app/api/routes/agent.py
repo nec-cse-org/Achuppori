@@ -12,7 +12,7 @@ from app.db.models.print_job import PrintJob, PrintJobStatus
 from app.db.models.document import Document
 from app.schemas.print_server import HeartbeatRequest, HeartbeatResponse
 from app.schemas.agent import AgentJobResponse, AgentReleaseRequest, AgentReleaseResponse, AgentJobStatusResponse, AgentJobStatusUpdate
-from app.schemas.order import sanitize_print_settings
+from app.schemas.order import agent_print_settings
 from app.services.otp_service import otp_service
 from app.services.job_service import job_service
 from app.api.dependencies import get_authenticated_agent
@@ -170,7 +170,7 @@ def release_job_with_otp(
         order_id=order.id,
         status=job.status,
         storage_key=doc.storage_key,
-        settings=sanitize_print_settings(order.print_settings)
+        settings=agent_print_settings(order.print_settings)
     )
 
 @router.post("/jobs/{job_id}/status", response_model=AgentJobStatusResponse)

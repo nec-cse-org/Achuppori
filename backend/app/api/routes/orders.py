@@ -568,7 +568,8 @@ def cancel_order_endpoint(
 ):
     session_token, customer = identity(request, db)
 
-    reason = (payload or {}).get("reason", "Customer cancelled order")
+    # Free text from the browser; the refund record keeps 255 characters.
+    reason = str((payload or {}).get("reason") or "Customer cancelled order")[:255]
     return order_service.cancel_order(
         db=db,
         order_id=order_id,

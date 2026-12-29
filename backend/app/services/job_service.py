@@ -11,7 +11,7 @@ from app.db.models.order import Order, OrderStatus
 from app.db.models.print_job import PrintJob, PrintJobStatus
 from app.db.models.document import Document, DocumentStatus
 from app.schemas.agent import AgentJobResponse, AgentJobStatusUpdate
-from app.schemas.order import sanitize_print_settings
+from app.schemas.order import agent_print_settings
 from app.services.refund_service import refund_service
 from app.utils.document_inspector import sheet_groups
 from app.utils.errors import AppException
@@ -29,7 +29,10 @@ class JobService:
         """Map the printer's output-side count to delivered customer pages."""
         output = JobService.output_pages(order)
         done = impressions or 0
-        items = (order.print_settings or {}).get("items") or []
+        cfg = order.print_settings or {}
+        # The print filter also starts every copy of a single file on a new sheet.
+        items = cfg.get("items") or [{"sides": cfg.get("sides") or "one-sided",
+                                      "copies": order.copies or 1, "pages": order.total_pages or 1}]
         if not any(item.get("sides", "one-sided") != "one-sided" for item in items):
             return min(done, output), output
 
@@ -146,7 +149,7 @@ class JobService:
                 job_id=job.id,
                 order_id=order.id,
                 storage_key=doc.storage_key,
-                settings=sanitize_print_settings(order.print_settings)
+                settings=agent_print_settings(order.print_settings)
             ))
         return job_responses
 

@@ -2,6 +2,20 @@
 import json
 import sys
 
+MAX_PIXELS = 16000000
+# Phone cameras save up to 50 megapixels. JPEG can be decoded at a reduced size; other formats cannot.
+MAX_JPEG_PIXELS = 51000000
+# Progressive files keep the full image in memory, which the station does not have.
+MAX_PROGRESSIVE_PIXELS = 25000000
+
+
+def check_image_size(image):
+    limit = MAX_PIXELS
+    if image.format in ('JPEG', 'MPO'):
+        limit = MAX_PROGRESSIVE_PIXELS if image.info.get('progressive') else MAX_JPEG_PIXELS
+    if image.width * image.height > limit:
+        raise ValueError(f'Image exceeds the {limit // 1000000} megapixel limit.')
+
 
 def inspect(path, mime):
     if sys.platform != 'win32':
@@ -13,7 +27,7 @@ def inspect(path, mime):
         _, page, dpi, output = mime.split(':', 3)
         with fitz.open(path) as pdf:
             selected = pdf.load_page(max(0, min(int(page) - 1, len(pdf) - 1)))
-            if selected.rect.width * selected.rect.height * (int(dpi) / 72) ** 2 > 16000000:
+            if selected.rect.width * selected.rect.height * (int(dpi) / 72) ** 2 > MAX_PIXELS:
                 raise ValueError('Preview dimensions exceed limits.')
             from pathlib import Path
             Path(output).write_bytes(selected.get_pixmap(dpi=int(dpi)).tobytes('png'))
@@ -27,6 +41,12 @@ def inspect(path, mime):
         stack = [reader.trailer]
         seen = set()
         count = 0
+        # Accessibility tags describe the text and are never executed. In long exported
+        # PDFs they are most of the file, so they would use up the limit below.
+        root = reader.trailer['/Root'].get_object()
+        tags = root.raw_get('/StructTreeRoot') if '/StructTreeRoot' in root else None
+        if isinstance(tags, IndirectObject):
+            seen.add((tags.idnum, tags.generation))
         forbidden = {'/JS', '/JavaScript', '/AA', '/Launch', '/EmbeddedFiles',
                      '/RichMedia', '/XFA', '/SubmitForm', '/ImportData', '/GoToR'}
         while stack:
@@ -37,14 +57,16 @@ def inspect(path, mime):
                     continue
                 seen.add(identity)
                 value = value.get_object()
+            if not isinstance(value, (DictionaryObject, ArrayObject)):
+                continue
             count += 1
-            if count > 100000:
+            if count > 200000:
                 raise ValueError('PDF structure exceeds the processing limit.')
             if isinstance(value, DictionaryObject):
                 if forbidden.intersection(value.keys()) or str(value.get('/S', '')) in forbidden:
                     raise ValueError('PDF contains active content. Export a flattened PDF before uploading.')
                 stack.extend(value.values())
-            elif isinstance(value, ArrayObject):
+            else:
                 stack.extend(value)
         pages = len(reader.pages)
         if not 1 <= pages <= 1000:
@@ -54,10 +76,9 @@ def inspect(path, mime):
                 raise ValueError('PDF page dimensions exceed the processing limit.')
         return pages
     from PIL import Image
-    Image.MAX_IMAGE_PIXELS = 16000000
+    Image.MAX_IMAGE_PIXELS = MAX_JPEG_PIXELS
     with Image.open(path) as img:
-        if img.width * img.height > 16000000:
-            raise ValueError('Image exceeds the 16 megapixel limit.')
+        check_image_size(img)
         img.verify()
     return 1
 
@@ -151,46 +172,60 @@ def sheet_groups(items):
                 yield group
 
 
+# Portrait paper sizes in points.
+PAPER_POINTS = {'a4': (210 * 72 / 25.4, 297 * 72 / 25.4), 'letter': (612, 792), 'legal': (612, 1008)}
+
+
 def photo_page(item):
-    """Fit the photo to the selected paper without rasterizing empty margins."""
+    """One page of the selected paper with the photo upright, fitted and centred."""
     import io
     from PIL import Image, ImageOps
-    from pypdf import PageObject, PdfReader, Transformation
+    from pypdf import PdfReader, PdfWriter, Transformation
 
-    width, height = {'Letter': (612, 792), 'Legal': (612, 1008)}.get(
-        item.get('paper_size'), (210 * 72 / 25.4, 297 * 72 / 25.4))
-    with Image.open(item['path']) as source:
-        if source.width * source.height > 16000000:
-            raise ValueError('Image too large')
-        image = ImageOps.exif_transpose(source)
-        orientation = item['orientation'].lower()
+    Image.MAX_IMAGE_PIXELS = MAX_JPEG_PIXELS
+    width, height = PAPER_POINTS.get(str(item.get('paper_size') or 'A4').lower(), PAPER_POINTS['a4'])
+    orientation = item['orientation'].lower()
+    with Image.open(item['path']) as image:
+        check_image_size(image)
+        if image.mode in ('1', 'P', 'PA'):
+            image = image.convert('RGBA')  # Palette images cannot be resized smoothly.
+        # Cap the source at 300 pixels per inch. The queue controls printer DPI. Shrinking
+        # before anything else lets a large JPEG decode at a reduced size.
+        box = (width, height) if image.width <= image.height else (height, width)
+        image.thumbnail([round(side * 300 / 72) for side in box], Image.Resampling.LANCZOS, reducing_gap=1.0)
+        # Phones store photos sideways with a rotation tag.
+        image = ImageOps.exif_transpose(image)
         landscape = orientation == 'landscape' or (orientation == 'preserve' and image.width > image.height)
         if landscape:
             width, height = height, width
         if landscape != (image.width > image.height) and image.width != image.height:
-            image = image.transpose(Image.Transpose.ROTATE_90)
-        # Cap the source at 300 pixels per inch. The queue controls printer DPI.
-        image.thumbnail((round(width * 300 / 72), round(height * 300 / 72)), Image.Resampling.LANCZOS)
-        if 'A' in image.getbands() or 'transparency' in image.info:
-            rgba = image.convert('RGBA')
-            image = Image.new('RGB', rgba.size, 'white')
-            image.paste(rgba, mask=rgba.getchannel('A'))
+            image = image.transpose(Image.Transpose.ROTATE_270)  # Clockwise, as merge turns PDF pages.
+        if image.has_transparency_data:
+            layer = image.convert('RGBA')
+            image = Image.new('RGB', layer.size, 'white')
+            image.paste(layer, mask=layer.getchannel('A'))
         buf = io.BytesIO()
-        image.convert('RGB').save(buf, format='PDF', dpi=(72, 72), quality=92)
+        image.convert('RGB').save(buf, format='PDF', resolution=72, quality=92)
         scale = min(width / image.width, height / image.height)
-        transform = Transformation().scale(scale).translate(
-            (width - scale * image.width) / 2, (height - scale * image.height) / 2)
-    page = PageObject.create_blank_page(width=width, height=height)
-    page.merge_transformed_page(PdfReader(buf).pages[0], transform)
+        margins = (width - scale * image.width) / 2, (height - scale * image.height) / 2
+    page = PdfWriter().add_page(PdfReader(buf).pages[0])
+    page.add_transformation(Transformation().scale(scale).translate(*margins))
+    page.mediabox.upper_right = page.cropbox.upper_right = (width, height)
     return page
+
+
+def needs_rotation(page, orientation):
+    # PDF rotation changes displayed dimensions without changing the media box.
+    w, h = float(page.cropbox.width), float(page.cropbox.height)
+    if page.rotation % 180:
+        w, h = h, w
+    return (orientation == 'landscape' and w < h) or (orientation == 'portrait' and w > h)
 
 
 def merge(items, output):
     from pypdf import PdfReader, PdfWriter
-    from PIL import Image
-    Image.MAX_IMAGE_PIXELS = 16000000
     writer = PdfWriter()
-    photos = {}
+    sources = {}
     any_duplex = any(d['sides'] in ('two-sided-long-edge', 'two-sided-short-edge', 'duplex') for d in items)
     for group in sheet_groups(items):
         if any_duplex and len(writer.pages) % 2:
@@ -198,24 +233,15 @@ def merge(items, output):
         for item in group:
             orientation = item['orientation'].lower()
             duplex = item['sides'] in ('two-sided-long-edge', 'two-sided-short-edge', 'duplex')
-            if item['is_image']:
-                # Reuse encoded pages across copies of the same photo.
-                key = (item['path'], orientation, item.get('paper_size'))
-                if key not in photos:
-                    photos[key] = photo_page(item)
-                source_pages = [photos[key]]
-                pages = [1]
-            else:
-                source_pages = PdfReader(item['path']).pages
-                pages = item['pages'] or range(1, len(source_pages) + 1)
-            for number in pages:
+            # Read each file once, however many copies it has.
+            key = (str(item['path']), orientation)
+            if key not in sources:
+                sources[key] = [photo_page(item)] if item['is_image'] else PdfReader(item['path']).pages
+            source_pages = sources[key]
+            for number in [1] if item['is_image'] else item['pages'] or range(1, len(source_pages) + 1):
                 if 1 <= number <= len(source_pages):
                     page = source_pages[number - 1]
-                    # PDF rotation changes displayed dimensions without changing the media box.
-                    w, h = float(page.cropbox.width), float(page.cropbox.height)
-                    if page.rotation % 180:
-                        w, h = h, w
-                    if (orientation == 'landscape' and w < h) or (orientation == 'portrait' and w > h):
+                    if needs_rotation(page, orientation):
                         page.rotate(90)
                     writer.add_page(page)
                     if any_duplex and not duplex:
@@ -242,7 +268,8 @@ def process(request):
         path = request['path']
         settings = request['settings']
         image = Path(path).suffix.lower() != '.pdf'
-        total = 1 if image else len(PdfReader(path).pages)
+        reader = None if image else PdfReader(path)
+        total = 1 if image else len(reader.pages)
         if total > 2000:
             raise ValueError('Too many pages')
         raw = str(settings.get('pageRange') or settings.get('page_range') or 'all').lower().strip()
@@ -260,9 +287,16 @@ def process(request):
             pages = sorted(chosen)
         if not pages:
             raise ValueError('No selected pages')
+        orientation = 'preserve' if settings.get('items') else settings.get('orientation', 'portrait')
+        if reader and len(pages) == total and (orientation.lower() == 'preserve' or not any(
+                needs_rotation(page, orientation.lower()) for page in reader.pages)):
+            # Nothing to change. Rewriting a long PDF takes minutes on the station.
+            import shutil
+            shutil.copyfile(path, request['output'])
+            return total
         return merge([{'path': path, 'is_image': image, 'pages': pages, 'copies': 1,
-                       'paper_size': settings.get('paperSize') or settings.get('paper_size', 'A4'),
-                       'orientation': 'preserve' if settings.get('items') else settings.get('orientation', 'portrait'), 'sides': 'one-sided'}], request['output'])
+                       'paper_size': settings.get('paperSize') or settings.get('paper_size'),
+                       'orientation': orientation, 'sides': 'one-sided'}], request['output'])
     raise ValueError('Unknown operation')
 
 

@@ -16,7 +16,6 @@ class DeveloperCarousel extends StatefulWidget {
     required this.initialIndex,
     required this.open,
     required this.scale,
-    required this.touchPull,
     required this.onFlip,
     required this.onOpenLink,
   });
@@ -30,7 +29,6 @@ class DeveloperCarousel extends StatefulWidget {
   final int initialIndex;
   final int? open;
   final double scale;
-  final bool touchPull;
   final ValueChanged<int> onFlip;
   final ValueChanged<String> onOpenLink;
 
@@ -212,7 +210,6 @@ class _DeveloperCarouselState extends State<DeveloperCarousel>
                     developer: widget.developers[i],
                     index: i,
                     flipped: widget.open == i,
-                    touchPull: widget.touchPull,
                     onFlip: () => widget.onFlip(i),
                     onHovered: (hovered) => _setHovered(i, hovered),
                     onFocused: (focused) => _setFocused(i, focused),

@@ -222,6 +222,9 @@ class BackendClient:
             if resp.status_code in (400, 404, 409, 410, 422):
                 # The backend refused this event for good; retrying it can never succeed.
                 job_journal.remove("pending", job_id, payload)
+                if self._order_closed(resp):
+                    # Staff settled this print, so stop watching the old queue entry.
+                    job_journal.remove("submissions", job_id)
                 agent_logger.error(f"Backend rejected job {job_id} status {payload['status']} ({resp.status_code})")
                 return False
             agent_logger.error(f"Failed to update job status ({resp.status_code})")
@@ -229,6 +232,13 @@ class BackendClient:
 
         except Exception as e:
             agent_logger.error(f"Error reporting job status to backend: {e}")
+            return False
+
+    @staticmethod
+    def _order_closed(resp):
+        try:
+            return resp.json().get("error") in ("INVALID_STATE", "NOT_FOUND")
+        except Exception:
             return False
 
     def flush_status_updates(self):

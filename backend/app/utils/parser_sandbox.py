@@ -12,6 +12,8 @@ from pathlib import Path
 _slots = threading.BoundedSemaphore(2)
 _preview_waiters = threading.BoundedSemaphore(8)
 _PREVIEW_WAIT_SECONDS = 8
+_document_waiters = threading.BoundedSemaphore(8)
+_DOCUMENT_WAIT_SECONDS = 20
 MAX_OUTPUT = 100 * 1024 * 1024
 
 
@@ -22,15 +24,18 @@ class ParserBusyError(ValueError):
 def _acquire_slot(operation):
     if _slots.acquire(blocking=False):
         return
-    # A document list can request several thumbnails at once. Bound both the
-    # wait and the number of waiting requests while keeping two parser workers.
-    if operation != 'preview' or not _preview_waiters.acquire(blocking=False):
+    # Several people upload at once and a document list requests several thumbnails.
+    # Bound both the wait and the number of waiting requests while keeping two parser
+    # workers. Thumbnails have their own places so they never crowd out uploads.
+    preview = operation == 'preview'
+    waiters = _preview_waiters if preview else _document_waiters
+    if not waiters.acquire(blocking=False):
         raise ParserBusyError('Document processors are busy.')
     try:
-        if not _slots.acquire(timeout=_PREVIEW_WAIT_SECONDS):
+        if not _slots.acquire(timeout=_PREVIEW_WAIT_SECONDS if preview else _DOCUMENT_WAIT_SECONDS):
             raise ParserBusyError('Document processors are busy.')
     finally:
-        _preview_waiters.release()
+        waiters.release()
 
 
 def run_parser(payload, output=None):

@@ -84,7 +84,7 @@ def run_parser(payload, output=None):
             env = {k: v for k, v in os.environ.items() if k.upper() in {'SYSTEMROOT', 'PATH', 'TEMP', 'TMP', 'LANG'}}
             try:
                 result = subprocess.run(parser_command(workspace, manifest), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                    timeout=30, env=env)
+                    timeout=150, env=env)
             except subprocess.TimeoutExpired:
                 raise ValueError("Document processing timed out.")
             response = workspace / 'result.json'

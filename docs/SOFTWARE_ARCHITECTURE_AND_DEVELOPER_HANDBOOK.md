@@ -839,7 +839,7 @@ flowchart TD
 1. **Malicious File Uploads:**
    - Incoming files are validated by checking magic byte signatures (`%PDF-`, `\xFF\xD8\xFF`, `\x89PNG`). Files with mismatched MIME types or executable extensions (`.exe`, `.sh`, `.php`, `.py`) are immediately rejected.
    - A `BoundedSemaphore(2)` limits concurrent document parsing, preventing CPU exhaustion from complex PDFs.
-   - Decompression bombs are mitigated by capping page counts at 1,000 pages and image resolutions at 16 megapixels.
+   - Decompression bombs are mitigated by capping page counts at 1,000 pages and image resolutions at 16 megapixels (50 for JPEG, which is decoded at a reduced size).
 
 2. **Kiosk Brute-Force PIN Protection:**
    - Both the local kiosk endpoint (`/local/release`) and the central verification endpoint (`/api/agent/release`) enforce sliding-window rate limiters.

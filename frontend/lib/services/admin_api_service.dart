@@ -348,6 +348,22 @@ class AdminApiService {
     }
   }
 
+  static Future<void> resolvePrintJob(
+    String jobId, {
+    required bool printed,
+  }) async {
+    final response = await http
+        .post(
+          Uri.parse('${ApiConfig.backendUrl}/api/admin/jobs/$jobId/resolve'),
+          headers: await AdminAuthService.getAuthenticatedHeaders(),
+          body: jsonEncode({'printed': printed}),
+        )
+        .timeout(const Duration(seconds: 20));
+    if (response.statusCode >= 400) {
+      throw _responseError(response, 'Unable to update job.');
+    }
+  }
+
   static Future<Map<String, dynamic>> retryPrintJob(String jobId) async {
     final origin = ApiConfig.backendUrl;
 

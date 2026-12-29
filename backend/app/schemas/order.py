@@ -110,6 +110,13 @@ def sanitize_print_settings(settings: Any) -> Dict[str, Any]:
                 p_val.pop("encrypted_value", None)
     return clean
 
+def agent_print_settings(settings: Any) -> Dict[str, Any]:
+    """Print options for the station. The customer's email address stays on the server."""
+    clean = sanitize_print_settings(settings)
+    clean.pop("notification_email", None)
+    clean.pop("email", None)
+    return clean
+
 class OrderResponse(BaseModel):
     model_config = ConfigDict(populate_by_name=True, from_attributes=True)
 

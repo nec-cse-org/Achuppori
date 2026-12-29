@@ -76,12 +76,19 @@ class _PrintProgressScreenState extends State<PrintProgressScreen> {
             _isCompleted = true;
             _statusMessage = 'Print complete';
             OrderRecoveryService().markCompleted(widget.orderId);
-          } else if (['FAILED', 'EXPIRED', 'REFUNDED'].contains(status)) {
+          } else if ([
+            'FAILED',
+            'EXPIRED',
+            'REFUNDED',
+            'CANCELLED',
+          ].contains(status)) {
             timer.cancel();
             _errorMessage = status == 'REFUNDED'
                 ? 'Payment refunded.'
                 : status == 'EXPIRED'
                 ? 'Order expired.'
+                : status == 'CANCELLED'
+                ? 'Order cancelled.'
                 : 'Printing needs attention. Contact the station.';
           }
         });

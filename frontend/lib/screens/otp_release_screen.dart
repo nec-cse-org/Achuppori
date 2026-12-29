@@ -419,6 +419,10 @@ class _OtpReleaseScreenState extends State<OtpReleaseScreen> {
         _isSubmittingPrinter = false;
         _errorMessage = userError(e);
       });
+      // Already chosen in another tab: show that printer and its code.
+      if (e is ApiError && e.code == 'PRINTER_LOCKED') {
+        await _fetchOtpAndOrder();
+      }
     }
   }
 

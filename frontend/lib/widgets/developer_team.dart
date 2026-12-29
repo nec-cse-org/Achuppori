@@ -6,7 +6,7 @@ import '../models/developer_profile.dart';
 import 'developer_badge_faces.dart';
 
 /// True on phones in either orientation and in phone-width windows. They show
-/// [DeveloperTeam] in Help instead of the About page with its moving badges.
+/// [DeveloperTeam] in Help instead of the section with moving badges.
 bool usesPhoneLayout(BuildContext context) {
   final size = MediaQuery.sizeOf(context);
   final mobile =

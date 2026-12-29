@@ -1,5 +1,6 @@
 from typing import List, Optional
 from fastapi import APIRouter, Depends, Query, status, UploadFile, File, Response
+from pydantic import BaseModel, StrictBool
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
@@ -410,3 +411,14 @@ def retry_admin_print_job(
 def cancel_admin_queued_job(job_id: str, admin: User = Depends(get_current_admin), db: Session = Depends(get_db)):
     from app.services.queue_control import cancel_queued_job
     return cancel_queued_job(db, job_id, admin)
+
+
+class PrintDecision(BaseModel):
+    printed: StrictBool
+
+
+@router.post("/jobs/{job_id}/resolve")
+def resolve_admin_unconfirmed_job(job_id: str, body: PrintDecision, admin: User = Depends(get_current_admin),
+                                  db: Session = Depends(get_db)):
+    from app.services.queue_control import resolve_unconfirmed_job
+    return resolve_unconfirmed_job(db, job_id, body.printed, admin)

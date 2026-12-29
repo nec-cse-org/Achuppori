@@ -272,13 +272,8 @@ class ApiService {
       'POST',
       Uri.parse('$_baseUrl/api/documents/upload'),
     );
-    final customerAuth = CustomerAuthService();
-    final authToken =
-        (customerAuth.isLoggedIn && customerAuth.accessToken != null)
-        ? customerAuth.accessToken!
-        : await _token();
-    request.headers['Authorization'] = 'Bearer $authToken';
-    request.headers['X-Customer-Session'] = await _token();
+    // Refreshes an elapsed sign-in. The multipart request sets its own content type.
+    request.headers.addAll((await _headers())..remove('Content-Type'));
     final extension = filename.split('.').last.toLowerCase();
     final mime = extension == 'png'
         ? 'image/png'
@@ -294,7 +289,7 @@ class ApiService {
       ),
     );
     final response = await http.Response.fromStream(
-      await request.send().timeout(const Duration(seconds: 60)),
+      await request.send().timeout(const Duration(minutes: 3)),
     );
     return UploadedDocument.fromJson(_decode(response));
   }
@@ -455,23 +450,19 @@ class ApiService {
     await _post('/api/orders/$id/release', {'otp': otp});
   }
 
-  Future<bool> selectOrderPrinter({
+  Future<void> selectOrderPrinter({
     required String orderId,
     required String cupsPrinterName,
   }) async {
-    try {
-      final uri = Uri.parse('$_baseUrl/api/orders/$orderId/printer');
-      final response = await http
+    _decode(
+      await http
           .post(
-            uri,
+            Uri.parse('$_baseUrl/api/orders/$orderId/printer'),
             headers: await _headers(),
             body: jsonEncode({'cups_printer_name': cupsPrinterName}),
           )
-          .timeout(const Duration(seconds: 8));
-      return response.statusCode == 200;
-    } catch (e) {
-      return false;
-    }
+          .timeout(const Duration(seconds: 15)),
+    );
   }
 
   Future<dynamic> _post(String path, Map<String, dynamic> data) async =>

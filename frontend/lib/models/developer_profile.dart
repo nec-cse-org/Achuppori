@@ -1,4 +1,4 @@
-/// Team credits shown on the About page.
+/// Team credits shown in Help.
 class DeveloperProfile {
   const DeveloperProfile({
     required this.name,

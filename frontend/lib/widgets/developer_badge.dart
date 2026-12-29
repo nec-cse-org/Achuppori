@@ -20,7 +20,6 @@ class DeveloperBadge extends StatefulWidget {
     required this.developer,
     required this.index,
     required this.flipped,
-    required this.touchPull,
     required this.onFlip,
     required this.onHovered,
     required this.onFocused,
@@ -38,8 +37,6 @@ class DeveloperBadge extends StatefulWidget {
   final int index;
   final bool flipped;
 
-  /// Allows pulling by touch; off where it would block page scrolling.
-  final bool touchPull;
   final VoidCallback onFlip;
   final ValueChanged<bool> onHovered;
   final ValueChanged<bool> onFocused;
@@ -280,9 +277,11 @@ class DeveloperBadgeState extends State<DeveloperBadge>
             GestureRecognizerFactoryWithHandlers<_PullDownRecognizer>(
               _PullDownRecognizer.new,
               (recognizer) => recognizer
-                ..supportedDevices = widget.touchPull
-                    ? null
-                    : const {PointerDeviceKind.mouse, PointerDeviceKind.stylus}
+                // Pulling by touch would block page scrolling.
+                ..supportedDevices = const {
+                  PointerDeviceKind.mouse,
+                  PointerDeviceKind.stylus,
+                }
                 ..onStart = _dragStart
                 ..onUpdate = _dragUpdate
                 ..onEnd = ((_) => _dragEnd())

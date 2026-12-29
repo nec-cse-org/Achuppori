@@ -160,7 +160,7 @@ A `WARNING: Cloudflare still holds an old /achuppori/ page` line is acceptable. 
 
 ## 4. After the update
 
-1. From outside campus, open `https://nec.edu.in/achuppori/` in a fresh tab and in an existing session. Check the About page and sign-in.
+1. From outside campus, open `https://nec.edu.in/achuppori/` in a fresh tab and in an existing session. Open About Achuppori in Help and check sign-in.
 2. Sign in at `https://nec.edu.in/achuppori/#/admin` with an existing account. Check pricing, agents, printer queues and heartbeats. Keep existing Pi registrations.
 3. Download the APK from the website and confirm it is still 1.0.10.
 4. Make a one-page **test** purchase on the web. Confirm the capture in the Razorpay **test** dashboard, release at the intended station and one physical copy.

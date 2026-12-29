@@ -185,7 +185,7 @@ def test_restart_retries_failed_notice_once(monkeypatch):
 def test_background_heartbeat_cannot_overtake_forced_refresh(monkeypatch):
     client = BackendClient()
     scan = Mock()
-    monkeypatch.setattr(cups_service, "get_detected_printers", scan)
+    monkeypatch.setattr(type(cups_service), "get_detected_printers", scan)
     with client._heartbeat_lock:
         assert not client.send_heartbeat()
     scan.assert_not_called()

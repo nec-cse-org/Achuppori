@@ -148,6 +148,8 @@ class PrintJobDetailResponse(BaseModel):
     error_message: Optional[str] = None
     created_at: str
     completed_at: Optional[str] = None
+    # Only the single-job view sets this.
+    needs_decision: bool = False
 
     @field_validator("print_settings", mode="before")
     @classmethod

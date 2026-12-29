@@ -183,7 +183,7 @@ class ApiError implements Exception {
       'This department code is already in use. Choose another.',
     'DEPARTMENT_NAME_EXISTS' => 'This department name is already in use.',
     'DEPARTMENT_HAS_PRINTERS' =>
-      'Reassign the department?s printers before deleting it.',
+      "Reassign the department's printers before deleting it.",
     'DEPARTMENT_NOT_FOUND' => 'This department is no longer available.',
     'DOCUMENT_PROCESSING_FAILED' =>
       'Unable to prepare these documents. Try fewer or smaller files.',
@@ -205,6 +205,8 @@ class ApiError implements Exception {
     'INVALID_REPORT_DATE' => 'Enter a valid report date.',
     'INVALID_ROSTER' => 'Choose a CSV or XLSX file up to 5 MB, with no more than 5,000 rows and 30 columns.',
     'INVALID_TOKEN' => 'Your session is invalid or expired. Sign in again.',
+    'PRINT_NOT_UNCONFIRMED' =>
+      'This job has been updated. Open it again to see its status.',
     'JOB_ALREADY_STARTED' =>
       'Printing has started. Ask the attendant before stopping the job.',
     'MAX_ATTEMPTS_EXCEEDED' =>

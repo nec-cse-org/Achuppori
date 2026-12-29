@@ -274,3 +274,33 @@ def test_permanently_rejected_status_leaves_the_outbox(tmp_path, monkeypatch, co
     client.session.post.return_value.status_code = code
     assert client.update_job_status("job-42", "COMPLETED", cups_job_id="99") is False
     assert bool(journal.entries("pending")) is kept
+
+
+@pytest.mark.parametrize("body,kept", [
+    ({"error": "INVALID_STATE"}, False), ({"error": "NOT_FOUND"}, False),
+    ({"error": "CUPS_JOB_MISMATCH"}, True), ("<html>", True)])
+def test_settled_order_stops_queue_watching(tmp_path, monkeypatch, body, kept):
+    journal = JobJournal(tmp_path / "journal.sqlite3")
+    monkeypatch.setattr("app.services.backend_client.job_journal", journal)
+    journal.put("submissions", "job-7", {"printer_name": "Queue", "cups_job_id": "9"})
+    client = BackendClient()
+    client.session = Mock()
+    client.session.post.return_value = Mock(
+        status_code=400, json=Mock(side_effect=ValueError) if body == "<html>" else Mock(return_value=body))
+    client.update_job_status("job-7", "PRINTING", cups_job_id="9", error_code="STATUS_UNKNOWN")
+    assert bool(journal.entries("submissions")) is kept
+
+
+def test_shared_document_code_matches_the_server():
+    """The two copies differ only in how the station confines the parser."""
+    import ast
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2]
+    server = root / "backend/app/utils/document_inspector.py"
+    if not server.exists():
+        pytest.skip("The server code is not part of this installation.")
+
+    def functions(path):
+        return {node.name: ast.dump(node) for node in ast.parse(path.read_text(encoding="utf-8")).body
+                if isinstance(node, ast.FunctionDef) and node.name != "restrict"}
+    assert functions(server) == functions(root / "print-agent/app/services/document_inspector.py")
