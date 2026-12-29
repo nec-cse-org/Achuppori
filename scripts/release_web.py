@@ -25,7 +25,22 @@ SITE = Path('/var/www/html/nec.edu.in/achuppori')
 RELEASES = Path('/opt/achuppori/releases')
 
 
-def assemble(web, release, commit, previous=None):
+def stage_android(downloads):
+    """Only the full server archive includes the preverified Android pair."""
+    pin = json.loads((ROOT / 'deploy/docker/android-release.json').read_bytes())
+    for name in APKS:
+        source = ROOT / 'deploy/android' / name
+        if source.is_symlink() or not source.is_file() or not 0 < source.stat().st_size <= 25_000_000:
+            raise ValueError(f'Missing or invalid release APK: {name}')
+        target = downloads / name
+        shutil.copyfile(source, target)
+        with target.open('rb') as stream:
+            if hashlib.file_digest(stream, 'sha256').hexdigest() != pin['sha256'][name]:
+                raise ValueError(f'Android release checksum mismatch: {name}')
+    print(f"Verified Android downloads {pin['version']}", file=sys.stderr)
+
+
+def assemble(web, release, commit, previous=None, *, full_update=False):
     """Finish the build in place. previous is the live web folder, if any."""
     if __package__:
         from .package_deployment import version_web_assets
@@ -45,11 +60,13 @@ def assemble(web, release, commit, previous=None):
 
     downloads = web / 'downloads'
     downloads.mkdir(exist_ok=True)
-    if previous:
-        # The signed APK is built and uploaded separately; keep the live one.
+    if full_update:
+        stage_android(downloads)
+    elif previous:
         for name in APKS:
             if (previous / 'downloads' / name).is_file() and not (downloads / name).exists():
                 shutil.copyfile(previous / 'downloads' / name, downloads / name)
+    if previous:
         stub = (ROOT / 'deploy/web/retired-bootstrap.js').read_bytes()
         for old in previous.iterdir():
             if old.is_dir() and ASSETS.fullmatch(old.name) and old.name != asset_directory:
@@ -315,7 +332,7 @@ def main():
                 else:
                     publish(backend)
         elif args.command == 'assemble':
-            print(assemble(args.web, args.release, args.commit, args.previous))
+            print(assemble(args.web, args.release, args.commit, args.previous, full_update=True))
         else:
             check_apk(args.path)
     except (ValueError, OSError, KeyError, subprocess.CalledProcessError) as exc:

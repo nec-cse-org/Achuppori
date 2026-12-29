@@ -275,6 +275,9 @@ class OrderService:
             item_sides = getattr(item.settings, 'sides', 'one-sided') or 'one-sided'
             item_orient = getattr(item.settings, 'orientation', 'portrait') or 'portrait'
             item_paper = getattr(item.settings, 'paperSize', 'A4') or 'A4'
+            is_image = doc.mime_type.startswith("image/") or doc_path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}
+            # The camera scanner submits PDFs. Keep decoding separate from sheet layout.
+            photo_sequence = is_image or item.sourceCategory == "scan"
             documents_for_merge.append({
                 "path": doc_path,
                 "pages": selected_pages,
@@ -282,12 +285,14 @@ class OrderService:
                 "sides": item_sides,
                 "orientation": item_orient,
                 "paper_size": item_paper,
-                "is_image": doc.mime_type.startswith("image/") or doc_path.suffix.lower() in [".png", ".jpg", ".jpeg", ".webp"]
+                "is_image": is_image,
+                "photo_sequence": photo_sequence,
             })
             items_summary.append({
                 "document_id": doc.id,
                 "filename": doc.original_filename,
                 "source_category": item.sourceCategory,
+                "photo_sequence": photo_sequence,
                 "pages": item_pages,
                 "page_range": item.settings.pageRange or "all",
                 "copies": item.settings.copies,

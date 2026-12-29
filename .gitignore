@@ -132,7 +132,10 @@ graphify-out/
 !/deploy/sql/create-super-admin.sql
 /deploy/android/*
 !/deploy/android/assetlinks.json
+!/deploy/android/achuppori.apk
+!/deploy/android/achuppori-x86_64.apk
 /deploy/docker/*
+!/deploy/docker/android-release.json
 !/deploy/docker/compose.yaml
 !/deploy/docker/achuppori
 !/deploy/docker/upgrade.sh

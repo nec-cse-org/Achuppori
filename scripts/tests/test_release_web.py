@@ -44,6 +44,31 @@ def test_versioned_assets_and_markers(tmp_path):
     assert (web / 'downloads').is_dir()
 
 
+def test_full_update_replaces_stale_downloads(tmp_path):
+    import sys
+    web = build(tmp_path / 'web')
+    old = tmp_path / 'old'
+    (old / 'downloads').mkdir(parents=True)
+    for name in release_web.APKS:
+        (old / 'downloads' / name).write_bytes(b'old')
+    subprocess.run([sys.executable, str(ROOT / 'scripts/release_web.py'), 'assemble',
+                    '--web', str(web), '--commit', COMMIT, '--release', 'r2',
+                    '--previous', str(old)], check=True)
+    for name in release_web.APKS:
+        assert (web / 'downloads' / name).read_bytes() == (ROOT / 'deploy/android' / name).read_bytes()
+        assert (old / 'downloads' / name).read_bytes() == b'old'
+
+
+def test_full_update_rejects_mismatched_apk(tmp_path, monkeypatch):
+    monkeypatch.setattr(release_web, 'ROOT', tmp_path)
+    (tmp_path / 'deploy/docker').mkdir(parents=True)
+    (tmp_path / 'deploy/android').mkdir()
+    shutil.copy(ROOT / 'deploy/docker/android-release.json', tmp_path / 'deploy/docker')
+    (tmp_path / 'deploy/android/achuppori.apk').write_bytes(b'wrong release')
+    with pytest.raises(ValueError, match='checksum mismatch'):
+        release_web.assemble(build(tmp_path / 'web'), 'r2', COMMIT, full_update=True)
+
+
 def test_previous_assets_become_redirect_stubs_and_apks_carry_over(tmp_path):
     previous = tmp_path / 'live'
     for name in ('flutter-assets-0123456789abcdef0123', 'flutter-assets-fedcba9876543210fedc'):

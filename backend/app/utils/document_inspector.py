@@ -129,36 +129,88 @@ def restrict(workspace):
         lib.seccomp_release(context)
 
 
+def sheet_groups(items):
+    """Yield each copy in print order. Only consecutive duplex photos can share a sheet."""
+    from itertools import groupby
+
+    def sequence_key(item):
+        photo = item.get('photo_sequence', item.get('is_image', False))
+        if photo and item.get('sides', 'one-sided') != 'one-sided':
+            return item['sides'], item.get('copies', 1)
+        return None
+
+    for key, run in groupby(items, sequence_key):
+        if key is None:
+            for item in run:
+                for _ in range(item.get('copies', 1)):
+                    yield [item]
+        else:
+            # Collate A,B,A,B so repeated sets start on fresh sheets.
+            group = list(run)
+            for _ in range(key[1]):
+                yield group
+
+
+def photo_page(item):
+    """Fit the photo to the selected paper without rasterizing empty margins."""
+    import io
+    from PIL import Image, ImageOps
+    from pypdf import PageObject, PdfReader, Transformation
+
+    width, height = {'Letter': (612, 792), 'Legal': (612, 1008)}.get(
+        item.get('paper_size'), (210 * 72 / 25.4, 297 * 72 / 25.4))
+    with Image.open(item['path']) as source:
+        if source.width * source.height > 16000000:
+            raise ValueError('Image too large')
+        image = ImageOps.exif_transpose(source)
+        orientation = item['orientation'].lower()
+        landscape = orientation == 'landscape' or (orientation == 'preserve' and image.width > image.height)
+        if landscape:
+            width, height = height, width
+        if landscape != (image.width > image.height) and image.width != image.height:
+            image = image.transpose(Image.Transpose.ROTATE_90)
+        # Cap the source at 300 pixels per inch. The queue controls printer DPI.
+        image.thumbnail((round(width * 300 / 72), round(height * 300 / 72)), Image.Resampling.LANCZOS)
+        if 'A' in image.getbands() or 'transparency' in image.info:
+            rgba = image.convert('RGBA')
+            image = Image.new('RGB', rgba.size, 'white')
+            image.paste(rgba, mask=rgba.getchannel('A'))
+        buf = io.BytesIO()
+        image.convert('RGB').save(buf, format='PDF', dpi=(72, 72), quality=92)
+        scale = min(width / image.width, height / image.height)
+        transform = Transformation().scale(scale).translate(
+            (width - scale * image.width) / 2, (height - scale * image.height) / 2)
+    page = PageObject.create_blank_page(width=width, height=height)
+    page.merge_transformed_page(PdfReader(buf).pages[0], transform)
+    return page
+
+
 def merge(items, output):
     from pypdf import PdfReader, PdfWriter
     from PIL import Image
-    import io
     Image.MAX_IMAGE_PIXELS = 16000000
     writer = PdfWriter()
+    photos = {}
     any_duplex = any(d['sides'] in ('two-sided-long-edge', 'two-sided-short-edge', 'duplex') for d in items)
-    for item in items:
-        orientation = item['orientation'].lower()
-        duplex = item['sides'] in ('two-sided-long-edge', 'two-sided-short-edge', 'duplex')
-        for _ in range(item['copies']):
-            if any_duplex and len(writer.pages) % 2:
-                writer.add_blank_page()
+    for group in sheet_groups(items):
+        if any_duplex and len(writer.pages) % 2:
+            writer.add_blank_page()
+        for item in group:
+            orientation = item['orientation'].lower()
+            duplex = item['sides'] in ('two-sided-long-edge', 'two-sided-short-edge', 'duplex')
             if item['is_image']:
-                with Image.open(item['path']) as image:
-                    if image.width * image.height > 16000000:
-                        raise ValueError('Image too large')
-                    if (orientation == 'landscape' and image.width < image.height) or (orientation == 'portrait' and image.width > image.height):
-                        image = image.rotate(90, expand=True)
-                    buf = io.BytesIO()
-                    image.convert('RGB').save(buf, format='PDF')
-                    buf.seek(0)
-                    reader = PdfReader(buf)
-                    pages = [1]
+                # Reuse encoded pages across copies of the same photo.
+                key = (item['path'], orientation, item.get('paper_size'))
+                if key not in photos:
+                    photos[key] = photo_page(item)
+                source_pages = [photos[key]]
+                pages = [1]
             else:
-                reader = PdfReader(item['path'])
-                pages = item['pages'] or list(range(1, len(reader.pages) + 1))
+                source_pages = PdfReader(item['path']).pages
+                pages = item['pages'] or range(1, len(source_pages) + 1)
             for number in pages:
-                if 1 <= number <= len(reader.pages):
-                    page = reader.pages[number - 1]
+                if 1 <= number <= len(source_pages):
+                    page = source_pages[number - 1]
                     # PDF rotation changes displayed dimensions without changing the media box.
                     w, h = float(page.cropbox.width), float(page.cropbox.height)
                     if page.rotation % 180:
@@ -209,6 +261,7 @@ def process(request):
         if not pages:
             raise ValueError('No selected pages')
         return merge([{'path': path, 'is_image': image, 'pages': pages, 'copies': 1,
+                       'paper_size': settings.get('paperSize') or settings.get('paper_size', 'A4'),
                        'orientation': 'preserve' if settings.get('items') else settings.get('orientation', 'portrait'), 'sides': 'one-sided'}], request['output'])
     raise ValueError('Unknown operation')
 

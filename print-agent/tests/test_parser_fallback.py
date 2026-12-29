@@ -9,6 +9,29 @@ import pytest
 from app.services import parser_sandbox as sandbox
 
 
+@pytest.mark.parametrize("paper,orientation,points", [
+    ("A4", "portrait", (595, 842)),
+    ("Letter", "landscape", (792, 612)),
+    ("Legal", "portrait", (612, 1008)),
+])
+def test_camera_photo_is_bounded_and_fitted(tmp_path, paper, orientation, points):
+    from PIL import Image
+    from pypdf import PdfReader
+    from app.services.document_inspector import process
+
+    source = tmp_path / "camera.jpg"
+    Image.new("RGB", (4000, 3000), "blue").save(source)
+    output = tmp_path / "prepared.pdf"
+    process({"operation": "prepare", "path": source, "output": output,
+             "settings": {"orientation": orientation, "paperSize": paper}})
+    page, = PdfReader(output).pages
+    assert (round(page.mediabox.width), round(page.mediabox.height)) == points
+    width, height = page.images[0].image.size
+    assert max(width, height) < 4000
+    assert max(width, height) / min(width, height) == pytest.approx(4 / 3, abs=0.001)
+    assert (width > height) == (orientation == "landscape")
+
+
 def test_prepare_preserves_mixed_orientation_in_merged_order(tmp_path):
     from pypdf import PdfReader, PdfWriter
     from app.services.document_inspector import process

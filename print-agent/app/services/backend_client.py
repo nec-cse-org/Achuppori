@@ -56,10 +56,26 @@ class BackendClient:
         return "connected"
 
     def send_heartbeat(self, force=False) -> bool:
-        return self.refresh_station(force=force) is not None
+        from app.services.cups_service import cups_service
+        from app.services.printer_discovery import printer_discovery
+        # Discovery and provisioning can take seconds. Neither needs to block
+        # the kiosk's fresh CUPS observation and ordered delivery to the server.
+        if not config.MOCK_CUPS and cups_service.has_pycups:
+            printer_discovery.scan(force=force)
+        result = self._refresh(force)
+        if not result:
+            return False
+        _, assignments, installed = result
+        if not config.MOCK_CUPS:
+            printer_discovery.provision(assignments, installed)
+        return True
 
     def refresh_station(self, force=False) -> Optional[str]:
         """Return exactly the state accepted by the backend, or None on failure."""
+        result = self._refresh(force)
+        return result[0] if result else None
+
+    def _refresh(self, force):
         # Serialize observation through delivery, including kiosk-triggered refreshes.
         if not self._heartbeat_lock.acquire(timeout=6 if force else 0):
             return None
@@ -96,11 +112,8 @@ class BackendClient:
             data = resp.json() if resp.status_code == 200 else {}
             if data.get("status") == "OK":
                 self._heartbeat = (time.monotonic(), True)
-                if not config.MOCK_CUPS:
-                    from app.services.printer_discovery import printer_discovery
-                    installed = {p['cups_printer_name'] for p in detected if p['status'] != 'DISCOVERED'}
-                    printer_discovery.provision(data.get('assignments', []), installed)
-                return printer_state
+                installed = {p['cups_printer_name'] for p in detected if p['status'] != 'DISCOVERED'}
+                return printer_state, data.get('assignments', []), installed
             agent_logger.warning(f"Heartbeat responded with status code: {resp.status_code}")
         except Exception as e:
             agent_logger.warning(f"Heartbeat error: {type(e).__name__}")

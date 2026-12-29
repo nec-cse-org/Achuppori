@@ -86,13 +86,14 @@ def verify(web, release, route, payment_mode='test'):
         for name in (bootstrap, assets + '/main.dart.js'):
             if digest(fetch(name, versioned=True)) != digest(web / name):
                 raise ValueError(f'{route}: the served bytes differ for {name}.')
-        # The app links to the APK with ?v=<release>, a new CDN cache key per release.
-        # A first install has no APK until `achuppori apk` publishes one.
+        # Check direct downloads as well as the versioned links used by the app.
         downloads = [name for name in ('downloads/achuppori.apk', 'downloads/achuppori-x86_64.apk')
                      if (web / name).is_file()]
         for name in downloads:
-            if digest(fetch(f'{name}?v={release}')) != digest(web / name):
-                raise ValueError(f'{route}: the served bytes differ for {name}.')
+            expected = digest(web / name)
+            for url in (name, f'{name}?v={release}'):
+                if digest(fetch(url)) != expected:
+                    raise ValueError(f'{route}: the served bytes differ for {url}.')
         health = json.loads(fetch('health').read_bytes())
         if not (health.get('environment') == 'production' and health.get('status') == 'healthy'
                 and health.get('worker', {}).get('status') == 'healthy'):

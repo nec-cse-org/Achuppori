@@ -5,6 +5,22 @@ from app.services.printer_discovery import PrinterDiscovery
 from app.services.cups_service import CupsService
 
 
+@pytest.mark.parametrize("choices,expected", [
+    ("*300dpi 600dpi", "600dpi"),
+    ("300dpi *600x600dpi", "600x600dpi"),
+    ("*300dpi", None),
+])
+def test_toshiba_resolution_only_when_supported(monkeypatch, choices, expected):
+    listing = Mock(return_value=f"Resolution/Resolution: {choices}")
+    monkeypatch.setattr("subprocess.check_output", listing)
+    options = {}
+    CupsService.prefer_toshiba_resolution("Other", options)
+    CupsService.prefer_toshiba_resolution("Toshiba_e-STUDIO_2329A", {"Resolution": "1200dpi"})
+    listing.assert_not_called()
+    CupsService.prefer_toshiba_resolution("Toshiba_e-STUDIO_2329A", options)
+    assert options.get("Resolution") == expected
+
+
 def test_processing_queue_with_disconnected_device_is_offline(monkeypatch):
     monkeypatch.setattr('app.services.printer_health.reachable', lambda *args: False)
     assert observe({'device-uri': 'ipp://192.0.2.1/ipp/print', 'printer-state': 4})[0] == 'OFFLINE'
@@ -87,6 +103,8 @@ def test_heartbeat_reports_all_queues_without_retargeting_by_name(monkeypatch):
     from app.services.backend_client import BackendClient
     from app.services.cups_service import cups_service
     from app.config import config
+    printer_discovery = PrinterDiscovery()
+    monkeypatch.setattr('app.services.printer_discovery.printer_discovery', printer_discovery)
     monkeypatch.setattr(config, 'MOCK_CUPS', False)
     monkeypatch.setattr(cups_service, 'mock_mode', False)
     monkeypatch.setattr(cups_service, 'has_pycups', True)
@@ -113,6 +131,16 @@ def test_heartbeat_reports_all_queues_without_retargeting_by_name(monkeypatch):
     assert rows[0]['ip_address'] == '192.168.1.23'
     assert rows[1]['jobs'] == 2 and rows[1]['supports_color'] is False and rows[1]['supports_duplex']
     assert run.call_count == 1 and run.call_args.args[0][0] == 'ippfind'
+    # OTP entry must not take the network discovery lock, even during a scan.
+    def during_scan(force):
+        assert not client._heartbeat_lock.locked()
+        assert client.refresh_station(force=True) == "BUSY"
+        assert client.session.post.call_args.kwargs["json"]["printers"] == rows
+    scan = Mock(side_effect=during_scan)
+    monkeypatch.setattr(printer_discovery, "scan", scan)
+    assert client.send_heartbeat()
+    scan.assert_called_once_with(force=False)
+    scan.side_effect = None
     client._heartbeat = (-1000, True)
     assert client.connection_status() == 'disconnected'
     response.status_code = 403

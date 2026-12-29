@@ -13,6 +13,7 @@ from app.db.models.document import Document, DocumentStatus
 from app.schemas.agent import AgentJobResponse, AgentJobStatusUpdate
 from app.schemas.order import sanitize_print_settings
 from app.services.refund_service import refund_service
+from app.utils.document_inspector import sheet_groups
 from app.utils.errors import AppException
 from app.utils.state_machine import validate_job_transition, validate_order_transition
 
@@ -32,14 +33,14 @@ class JobService:
         if not any(item.get("sides", "one-sided") != "one-sided" for item in items):
             return min(done, output), output
 
-        # Existing merged orders retain the ordered file settings. Each copy
-        # starts on a front side and simplex pages each get a blank back.
+        # Replay the merge layout. Older orders lack photo_sequence and
+        # retain their original per-file padding, including for camera scans.
         offset = delivered = total = 0
-        for item in items:
-            pages = item["pages"]
-            step = 2 if item.get("sides", "one-sided") == "one-sided" else 1
-            for _ in range(item.get("copies", 1)):
-                offset += offset % 2
+        for group in sheet_groups(items):
+            offset += offset % 2
+            for item in group:
+                pages = item["pages"]
+                step = 2 if item.get("sides", "one-sided") == "one-sided" else 1
                 sides = min(max(done - offset, 0), pages * step)
                 delivered += (sides + step - 1) // step
                 offset += pages * step

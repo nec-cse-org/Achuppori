@@ -1,6 +1,7 @@
 from app.services.printer_security import validate_queue
 from app.services import duplex
 import re
+import subprocess
 import uuid
 import threading
 from pathlib import Path
@@ -12,6 +13,27 @@ from app.services.file_service import file_service
 
 
 class CupsService:
+    @staticmethod
+    def prefer_toshiba_resolution(queue, options):
+        # Use the installed driver's spelling for this job only. Leave other
+        # queues, explicit quality choices and the system defaults untouched.
+        if queue.casefold() != "toshiba_e-studio_2329a" or "Resolution" in options:
+            return
+        try:
+            listing = subprocess.check_output(
+                ["lpoptions", "-h", config.CUPS_SERVER, "-p", queue, "-l"],
+                text=True, errors="replace", timeout=2)
+        except (OSError, subprocess.SubprocessError):
+            agent_logger.warning("Could not check supported resolutions for %s", queue)
+            return
+        for line in listing.splitlines():
+            label, _, choices = line.partition(":")
+            if label.split("/")[0] == "Resolution":
+                for value in choices.split():
+                    if value.lstrip("*").lower() in {"600dpi", "600x600dpi"}:
+                        options["Resolution"] = value.lstrip("*")
+                        return
+
     @staticmethod
     def resolve_queue_name(requested, printers):
         if requested in printers:
@@ -258,6 +280,7 @@ class CupsService:
             # A pause may be intentional and older jobs may still be in the queue.
             if state not in ("READY", "BUSY"):
                 raise CupsException(message, error_code="PRINTER_UNAVAILABLE")
+            self.prefer_toshiba_resolution(target_printer, options)
 
         # If printable_file was already sliced with custom/odd/even ranges, remove page-ranges / page-set from CUPS options
         if printable_file != file_path:
@@ -335,6 +358,8 @@ class CupsService:
                         error_code, message = "PRINT_DELAYED", "Printer has not confirmed completion. Ask the attendant to check it."
                     observation = (error_code, message)
                     if on_status_callback and observation != last_reported:
+                        agent_logger.info("CUPS job %s on %s: job-state=%s, printer=%s, pause=%s",
+                                          job_id, printer_name, job_state, state, error_code or "none")
                         on_status_callback(status="PRINTING", error_code=error_code, message=message)
                         last_reported = observation
                     time.sleep(2)
@@ -397,7 +422,9 @@ class CupsService:
                 if not self.mock_mode:
                     from app.services.printer_discovery import printer_discovery
                     # Advertised names are not identity. Never redirect a paid job by name.
-                    devices = printer_discovery.scan(force=force)
+                    # The background heartbeat replaces this list after a scan.
+                    # Keep the previous snapshot while ippfind is running.
+                    devices = printer_discovery.devices
                     installed_uris = {p['device_uri'] for p in printers_list}
                     installed_ips = {p['ip_address'] for p in printers_list if p['ip_address']}
                     printers_list.extend(p for p in devices if p['device_uri'] not in installed_uris and p['ip_address'] not in installed_ips)

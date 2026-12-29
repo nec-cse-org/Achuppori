@@ -7,6 +7,9 @@ def printers():
     if not cups_service.has_pycups:
         print('CUPS is not available. Run: sudo achuppori-agent setup')
         return 1
+    if not cups_service.mock_mode:
+        from app.services.printer_discovery import printer_discovery
+        printer_discovery.scan(force=True)
     rows = cups_service.get_detected_printers(force=True)
     if not rows:
         print('No printers found. Check the printer is on and on the same network, or add it:')

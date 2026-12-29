@@ -2,7 +2,7 @@
 
 Both downloads use package `com.autonomous.printer.frontend`, version code 15014 and the 1.0.5 signing certificate. The website's `downloads/achuppori.apk` serves 32-bit and 64-bit ARM phones. Intel Android devices use `downloads/achuppori-x86_64.apk`. The student app reads both per-page rates and the base fee from the server and asks for confirmation when a checkout total changes. The app contains no administrator screens and no About page; both exist only on the website.
 
-Phones running 1.0.5 through 1.0.11 can update in place. Version 1.0.4 used the previous key and requires a one-time uninstall. Publish the ARM and x86_64 files together with `sudo achuppori apk ARM_FILE X86_FILE`. [Deployment guide](DEPLOYMENT.md#apk-updates)
+Phones running 1.0.5 through 1.0.11 can update in place. Version 1.0.4 used the previous key and requires a one-time uninstall. Publish the verified pair and its checksum manifest together through `sudo achuppori update`. [Deployment guide](DEPLOYMENT.md#apk-updates)
 
 For subsequent APK releases, point `ACHUPPORI_ANDROID_SIGNING_PROPERTIES` at this release's private properties file, or use the project's private `frontend/android/key.properties` on the signing workstation. Back up the properties and encrypted keystore together in the operator's restricted recovery store. Check the APK with `apksigner verify --verbose --print-certs` and compare its signing fingerprint with the public association. [Public certificate fingerprint](../deploy/android/assetlinks.json)
 

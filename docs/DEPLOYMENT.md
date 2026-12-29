@@ -241,7 +241,11 @@ A website rollback changes only the website. A full rollback needs a compatible 
 
 ## APK updates
 
-The APK is signed on the release laptop (see [ANDROID_SECURITY_RELEASE.md](ANDROID_SECURITY_RELEASE.md)); the signing key never goes to the server or GitHub. Copy the signed files to the server, then:
+Full server updates install both signed APKs from `deploy/android/` and check their SHA-256 hashes against `deploy/docker/android-release.json` before switching. Website-only updates preserve the installed pair. Neither path requires Android build tools. The update checks direct and versioned download links at the origin and public site.
+
+For each Android release, [sign and verify both builds](ANDROID_SECURITY_RELEASE.md) on the release laptop, then commit the two public APKs and updated version and hashes together. The manifest lives under `deploy/docker/` so an Android release triggers a full update. Keep signing keys off the server and GitHub.
+
+For a temporary manual override, copy both files to the server and run
 
 ```bash
 sudo achuppori apk ~/achuppori.apk ~/achuppori-x86_64.apk
@@ -249,7 +253,7 @@ sudo achuppori apk ~/achuppori.apk ~/achuppori-x86_64.apk
 
 Both files are required. Before publishing, run `sudo sh -c 'command -v apksigner && command -v aapt'`. Install the Android build tools if either command is missing. The server verifies the signing certificate against `deploy/android/assetlinks.json`, the package ID, matching versions and the expected architectures. The public pair swaps together on a Linux filesystem supporting directory exchange. The API keeps its existing downloads mount. A failed API check restores the previous files.
 
-Normal server and web updates carry forward the installed APKs. They do not require Android build tools.
+The next full server update restores the pair pinned in Git. Update the pin before deploying again if the override should persist.
 
 ## Cloudflare and caching
 
