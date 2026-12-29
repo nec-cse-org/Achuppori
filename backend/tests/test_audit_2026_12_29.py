@@ -1,5 +1,6 @@
 """Faults found in the end-to-end audit of 29 December 2026."""
 import io
+import sys
 import threading
 from datetime import datetime, timedelta, timezone
 
@@ -22,6 +23,14 @@ from tests.test_audit_and_retry import admin_token, admin_user  # noqa: F401
 from tests.test_print_rules_2026_12_05 import AGENT, printing_job
 
 PDF = "application/pdf"
+
+
+@pytest.fixture(autouse=True)
+def keep_worker_limits_out_of_pytest(monkeypatch):
+    """inspect() caps its own process, which here is pytest itself. The real worker keeps its caps."""
+    if sys.platform != "win32":
+        import resource
+        monkeypatch.setattr(resource, "setrlimit", lambda *args: None)
 
 
 def tagged_pdf(path, tags, extra=None):
