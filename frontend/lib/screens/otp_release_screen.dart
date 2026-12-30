@@ -302,9 +302,9 @@ class _OtpReleaseScreenState extends State<OtpReleaseScreen> {
       final files = await pickPrintFiles();
       if (files.isEmpty || !mounted) return;
       final picked = files.first;
-      final prepared = await preparePrintFile(
+      final prepared = preparePrintFile(
         picked.name,
-        await readPrintFile(picked),
+        await picked.readAsBytes(),
       );
       final doc = await _apiService.uploadDocumentBytes(
         bytes: prepared.bytes,
@@ -806,7 +806,11 @@ class _OtpReleaseScreenState extends State<OtpReleaseScreen> {
                 const SizedBox(height: 6),
                 SelectableText(
                   order.id,
-                  style: const TextStyle(fontFamily: AppTheme.userFont, fontFeatures: [FontFeature.tabularFigures()], fontSize: 12),
+                  style: const TextStyle(
+                    fontFamily: AppTheme.userFont,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                    fontSize: 12,
+                  ),
                 ),
                 if (widget.paymentId?.isNotEmpty == true) ...[
                   const SizedBox(height: 12),
@@ -820,7 +824,8 @@ class _OtpReleaseScreenState extends State<OtpReleaseScreen> {
                   SelectableText(
                     widget.paymentId!,
                     style: const TextStyle(
-                      fontFamily: AppTheme.userFont, fontFeatures: [FontFeature.tabularFigures()],
+                      fontFamily: AppTheme.userFont,
+                      fontFeatures: [FontFeature.tabularFigures()],
                       fontSize: 11,
                     ),
                   ),
@@ -867,7 +872,8 @@ class _OtpReleaseScreenState extends State<OtpReleaseScreen> {
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
                     color: AppTheme.textPrimary,
-                    fontFamily: AppTheme.userFont, fontFeatures: [FontFeature.tabularFigures()],
+                    fontFamily: AppTheme.userFont,
+                    fontFeatures: [FontFeature.tabularFigures()],
                   ),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
@@ -1239,7 +1245,8 @@ class _OtpReleaseScreenState extends State<OtpReleaseScreen> {
           child: SelectableText(
             validCode ? code : '------',
             style: const TextStyle(
-              fontFamily: AppTheme.userFont, fontFeatures: [FontFeature.tabularFigures()],
+              fontFamily: AppTheme.userFont,
+              fontFeatures: [FontFeature.tabularFigures()],
               fontSize: 34,
               fontWeight: FontWeight.w700,
               letterSpacing: 8,

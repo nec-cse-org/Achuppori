@@ -84,16 +84,19 @@ def inspect(path, mime):
 
 
 
-def restrict(workspace):
+def restrict(workspace, word=False):
+    """Confine this process, and with word=True the Word converter that replaces it."""
     if sys.platform == 'win32':
         return  # Development tests only; production runs Linux.
     import os, ctypes, ctypes.util, resource, platform
     if os.geteuid() == 0:
         raise RuntimeError('Document worker must run as a non-root identity.')
-    resource.setrlimit(resource.RLIMIT_AS, (768 * 1024 * 1024,) * 2)
-    resource.setrlimit(resource.RLIMIT_CPU, (20, 20))
+    # The converter reserves far more address space than it uses, so its data is limited instead.
+    memory = resource.RLIMIT_DATA if word else resource.RLIMIT_AS
+    resource.setrlimit(memory, (768 * 1024 * 1024,) * 2)
+    resource.setrlimit(resource.RLIMIT_CPU, (50, 50) if word else (20, 20))
     resource.setrlimit(resource.RLIMIT_FSIZE, (100 * 1024 * 1024,) * 2)
-    resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64))
+    resource.setrlimit(resource.RLIMIT_NOFILE, (256, 256) if word else (64, 64))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     lib = ctypes.CDLL(ctypes.util.find_library('seccomp') or 'libseccomp.so.2')
     libc = ctypes.CDLL(None, use_errno=True)
@@ -115,7 +118,11 @@ def restrict(workspace):
         from pathlib import Path
         paths = [(str(workspace), rights)]
         read = (1 << 0) | (1 << 2) | (1 << 3)
-        for path in {sys.prefix, sys.base_prefix, '/usr', '/lib', '/lib64', '/etc/fonts', '/etc/ld.so.cache', '/dev/urandom'}:
+        readable = {sys.prefix, sys.base_prefix, '/usr', '/lib', '/lib64', '/etc/fonts', '/etc/ld.so.cache', '/dev/urandom'}
+        if word:
+            readable |= {'/etc/libreoffice', '/var/cache/fontconfig'}
+            paths.append(('/tmp', 1 << 9))  # Its local socket goes here; creating one is all this allows.
+        for path in readable:
             if Path(path).exists():
                 paths.append((path, read if Path(path).is_dir() else (1 << 2)))
         for path, access in paths:
@@ -138,9 +145,23 @@ def restrict(workspace):
     if not context:
         raise RuntimeError('Cannot initialize syscall filter.')
     try:
+        # The converter is a separate program, uses threads and will not start without a local socket.
+        allowed = ('execve', 'clone', 'clone3', 'socket', 'bind', 'listen', 'accept', 'accept4') if word else ()
+        if word:
+            class Argument(ctypes.Structure):
+                _fields_ = [('index', ctypes.c_uint), ('compare', ctypes.c_int),
+                            ('value', ctypes.c_uint64), ('mask', ctypes.c_uint64)]
+            lib.seccomp_rule_add_array.argtypes = [
+                ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int, ctypes.c_uint, ctypes.POINTER(Argument)]
+            not_local = Argument(0, 1, 1, 0)  # The address family is not AF_UNIX.
+            if lib.seccomp_rule_add_array(context, 0x50001, lib.seccomp_syscall_resolve_name(b'socket'), 1,
+                                          ctypes.byref(not_local)) != 0:
+                raise RuntimeError('Cannot install network restriction.')
         for name in ('socket', 'connect', 'bind', 'listen', 'accept', 'accept4', 'sendto', 'recvfrom',
-                     'ptrace', 'execve', 'execveat', 'fork', 'vfork', 'clone', 'clone3', 'kill', 'tkill', 'tgkill', 'mount', 'umount2', 'bpf',
+                     'ptrace', 'execve', 'clone', 'clone3', 'execveat', 'fork', 'vfork', 'kill', 'tkill', 'tgkill', 'mount', 'umount2', 'bpf',
                      'process_vm_readv', 'process_vm_writev', 'open_by_handle_at', 'io_uring_setup'):
+            if name in allowed:
+                continue
             number = lib.seccomp_syscall_resolve_name(name.encode())
             if number >= 0 and lib.seccomp_rule_add(context, 0x50001, number, 0) != 0:
                 raise RuntimeError('Cannot install syscall restriction.')

@@ -39,7 +39,6 @@ class SelectedDocItem {
   final List<int> bytes;
   final int? pageCount;
   final bool scanned;
-  final bool converted;
   UploadedDocument? uploaded;
   bool isCompleted;
   String? error;
@@ -50,7 +49,6 @@ class SelectedDocItem {
     required this.bytes,
     this.pageCount,
     this.scanned = false,
-    this.converted = false,
     this.isCompleted = false,
     this.error,
   });
@@ -96,7 +94,6 @@ class _UploadScreenState extends State<UploadScreen>
   String? _uploadError;
   double _uploadProgress = 0.0;
 
-  int _converting = 0;
   late final VoidCallback _unregisterDrop;
 
   @override
@@ -120,7 +117,7 @@ class _UploadScreenState extends State<UploadScreen>
             ModalRoute.of(context)?.isCurrent == true &&
             !_isUploading &&
             !_isChoosingDocument) {
-          await _addFile(name, bytes);
+          setState(() => _processRawFile(name: name, rawBytes: bytes));
         }
       },
     );
@@ -291,41 +288,11 @@ class _UploadScreenState extends State<UploadScreen>
     }
   }
 
-  Future<void> _addFile(String name, Uint8List bytes) async {
-    if (!name.toLowerCase().endsWith('.docx')) {
-      setState(() => _processRawFile(name: name, rawBytes: bytes));
-      return;
-    }
-    if (_selectedFiles.length + _converting >= maxOrderFiles) {
-      setState(() => _uploadError = orderFileLimitMessage);
-      return;
-    }
-    setState(() => _converting++);
-    try {
-      final converted = await preparePrintFile(name, bytes);
-      if (!mounted) return;
-      setState(
-        () => _processRawFile(
-          name: converted.name,
-          rawBytes: converted.bytes,
-          converted: true,
-        ),
-      );
-    } on PrintFileError catch (error) {
-      if (mounted) setState(() => _uploadError = error.message);
-    } catch (_) {
-      if (mounted) setState(() => _uploadError = wordLayoutMessage);
-    } finally {
-      if (mounted) setState(() => _converting--);
-    }
-  }
-
   void _processRawFile({
     required String name,
     required Uint8List rawBytes,
     int? pageCount,
     bool scanned = false,
-    bool converted = false,
   }) {
     if (_selectedFiles.length >= maxOrderFiles) {
       setState(() => _uploadError = orderFileLimitMessage);
@@ -355,7 +322,6 @@ class _UploadScreenState extends State<UploadScreen>
         SelectedDocItem(
           name: name,
           scanned: scanned,
-          converted: converted,
           size: fileBytes.length,
           bytes: fileBytes,
           pageCount: pageCount,
@@ -454,14 +420,11 @@ class _UploadScreenState extends State<UploadScreen>
         return;
       }
       for (final file in additions) {
-        final Uint8List rawBytes = await readPrintFile(file);
+        final Uint8List rawBytes = await file.readAsBytes();
         if (!mounted) return;
-        await _addFile(file.name, rawBytes);
-        if (!mounted) return;
+        _processRawFile(name: file.name, rawBytes: rawBytes);
       }
       setState(() {});
-    } on PrintFileError catch (error) {
-      if (mounted) setState(() => _uploadError = error.message);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -493,7 +456,7 @@ class _UploadScreenState extends State<UploadScreen>
   }
 
   Future<void> _handleNext() async {
-    if (_isUploading || _isChoosingDocument || _converting > 0) return;
+    if (_isUploading || _isChoosingDocument) return;
     if (_selectedFiles.length > maxOrderFiles) {
       setState(() => _uploadError = orderFileLimitMessage);
       return;
@@ -549,7 +512,10 @@ class _UploadScreenState extends State<UploadScreen>
           DocumentBytesCache.remove(previous.id);
         }
         item.uploaded = doc;
-        DocumentBytesCache.put(doc.id, Uint8List.fromList(item.bytes));
+        // The server turned a Word file into the PDF it previews.
+        if (!item.name.toLowerCase().endsWith('.docx')) {
+          DocumentBytesCache.put(doc.id, Uint8List.fromList(item.bytes));
+        }
         setState(() {
           item.isCompleted = true;
           _uploadProgress = (i + 1) / total;
@@ -626,10 +592,6 @@ class _UploadScreenState extends State<UploadScreen>
                           const SizedBox(height: 16),
                         ],
 
-                        if (_converting > 0)
-                          const LinearProgressIndicator(
-                            semanticsLabel: 'Preparing Word document',
-                          ),
                         // Upload zone
                         _buildDropzone(),
                         const SizedBox(height: 20),
@@ -874,8 +836,6 @@ class _UploadScreenState extends State<UploadScreen>
         ? 'Uploaded'
         : _isUploading
         ? 'Uploading'
-        : file.converted
-        ? 'Word / reflowed PDF'
         : 'Ready';
     return Container(
       padding: const EdgeInsets.all(12),
@@ -946,7 +906,7 @@ class _UploadScreenState extends State<UploadScreen>
                   ],
                 ),
               ),
-              if (file.scanned || file.converted)
+              if (file.scanned)
                 IconButton(
                   tooltip: 'Save PDF',
                   onPressed: () => _savePdf(file),
@@ -1030,9 +990,7 @@ class _UploadScreenState extends State<UploadScreen>
                   const SizedBox(width: 8),
                   // Continue / Upload button
                   FilledButton(
-                    onPressed: !hasFiles || _converting > 0 || _isUploading
-                        ? null
-                        : _handleNext,
+                    onPressed: !hasFiles || _isUploading ? null : _handleNext,
                     style: FilledButton.styleFrom(
                       minimumSize: const Size(0, 44),
                       padding: const EdgeInsets.symmetric(horizontal: 18),

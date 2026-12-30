@@ -1,11 +1,8 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
 
 import 'file_picker_options_stub.dart'
     if (dart.library.js_interop) 'file_picker_options_web.dart';
-import 'word_document.dart';
-export 'word_document.dart' show wordLayoutMessage;
 
 const printFileExtensions = ['pdf', 'docx', 'jpg', 'jpeg', 'png'];
 
@@ -20,36 +17,11 @@ class PrintFileError implements Exception {
   const PrintFileError(this.message);
 }
 
-Future<Uint8List> readPrintFile(PlatformFile file) async {
-  if (file.name.toLowerCase().endsWith('.docx') &&
-      (await file.length() ?? 0) > wordSizeLimit) {
-    throw const PrintFileError('Choose a Word document under 8 MB.');
-  }
-  return file.readAsBytes();
-}
-
-Future<({String name, Uint8List bytes})> preparePrintFile(
+/// Checks a chosen file and corrects its extension. The server converts Word files.
+({String name, Uint8List bytes}) preparePrintFile(
   String name,
   Uint8List bytes,
-) async {
-  if (name.toLowerCase().endsWith('.docx')) {
-    try {
-      final font = await rootBundle.load('assets/fonts/Manrope-Regular.ttf');
-      final pdf = await wordToPdf(bytes, font);
-      return (name: '${name.substring(0, name.length - 5)}.pdf', bytes: pdf);
-    } on FormatException catch (error) {
-      final message = error.message;
-      throw PrintFileError(
-        message.startsWith('Word') ||
-                message.startsWith('For this ') ||
-                message.startsWith('Choose')
-            ? message
-            : 'Unable to read the Word file. Export a PDF from Word.',
-      );
-    } catch (_) {
-      throw const PrintFileError(wordLayoutMessage);
-    }
-  }
+) {
   name = printFileName(name, bytes);
   final problem = validatePrintFile(name, bytes);
   if (problem != null) throw PrintFileError(problem);
@@ -114,8 +86,7 @@ String? validatePrintFile(String filename, List<int> bytes) {
       ? filename.split('.').last.toLowerCase()
       : '';
 
-  const allowed = ['pdf', 'jpg', 'jpeg', 'png'];
-  if (!allowed.contains(ext)) {
+  if (!printFileExtensions.contains(ext)) {
     if (ext == 'doc' || ext == 'docm') {
       return 'Save this Word document as .docx or PDF, then choose it again.';
     }
@@ -129,7 +100,11 @@ String? validatePrintFile(String filename, List<int> bytes) {
     return '"$filename" appears to be empty or corrupted.';
   }
 
-  if (ext == 'pdf') {
+  if (ext == 'docx') {
+    if (!listEquals(bytes.sublist(0, 4), const [0x50, 0x4B, 0x03, 0x04])) {
+      return '"$filename" does not appear to be a valid Word document.';
+    }
+  } else if (ext == 'pdf') {
     if (bytes[0] != 0x25 ||
         bytes[1] != 0x50 ||
         bytes[2] != 0x44 ||

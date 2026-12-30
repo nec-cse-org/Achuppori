@@ -10,12 +10,14 @@ SUPPORTED_MIME_TYPES = {
     "image/jpeg": ".jpg",
     "image/png": ".png",
 }
+WORD_MIME_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
 # Magic byte signatures
 MAGIC_BYTES = {
     "pdf": b"%PDF-",
     "jpg": b"\xff\xd8\xff",
     "png": b"\x89PNG\r\n\x1a\n",
+    "zip": b"PK\x03\x04",
 }
 
 def detect_file_type_from_header(first_bytes: bytes) -> str | None:
@@ -32,16 +34,20 @@ def validate_file_content(header_bytes: bytes, filename: str, content_type: str 
     Validates MIME type, extension, and binary header magic bytes.
     Returns (validated_mime, extension)
     """
+    ext = os.path.splitext(filename)[1].lower()
+    # The converter checks that the archive really is a Word document.
+    if ext == ".docx" and header_bytes.startswith(MAGIC_BYTES["zip"]):
+        return WORD_MIME_TYPE, ext
+
     detected_mime = detect_file_type_from_header(header_bytes)
     if not detected_mime:
         raise AppException(
             status_code=status.HTTP_400_BAD_REQUEST,
             error_code="INVALID_FILE",
-            message="File content does not match any supported format (PDF, JPG, PNG)."
+            message="File content does not match any supported format (PDF, DOCX, JPG, PNG)."
         )
 
     # Check extension
-    ext = os.path.splitext(filename)[1].lower()
     if ext == ".jpeg":
         ext = ".jpg"
 

@@ -82,8 +82,8 @@ class _PagePickerState extends State<_PagePicker> {
                     const Text(
                       'Choose pages',
                       style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w700,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                     Text(

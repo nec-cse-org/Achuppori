@@ -44,7 +44,15 @@ class _ChoiceTileState extends State<ChoiceTile> {
   bool _pressed = false;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) => _tile(
+      context,
+      // Small phones: every option shrinks alike instead of only the longest.
+      narrow: constraints.maxWidth < (widget.mark == null ? 70 : 132),
+    ),
+  );
+
+  Widget _tile(BuildContext context, {required bool narrow}) {
     final selected = widget.selected;
     final mark = widget.mark;
     final caption = widget.caption;
@@ -60,8 +68,9 @@ class _ChoiceTileState extends State<ChoiceTile> {
             duration: _motion(context, 180),
             style: TextStyle(
               fontFamily: AppTheme.userFont,
-              fontSize: 15,
-              height: 1.25,
+              fontSize: narrow ? 12 : 14,
+              height: 1.4,
+              letterSpacing: 0.25,
               fontWeight: FontWeight.w600,
               color: selected ? AppTheme.primaryDark : AppTheme.textPrimary,
             ),
@@ -74,8 +83,8 @@ class _ChoiceTileState extends State<ChoiceTile> {
             child: Text(
               caption,
               maxLines: 1,
-              style: const TextStyle(
-                fontSize: 12.5,
+              style: TextStyle(
+                fontSize: narrow ? 11 : 12,
                 height: 1.4,
                 color: AppTheme.textSecondary,
               ),
@@ -104,7 +113,7 @@ class _ChoiceTileState extends State<ChoiceTile> {
               curve: Curves.easeOutCubic,
               constraints: BoxConstraints(minHeight: mark == null ? 48 : 60),
               padding: EdgeInsets.symmetric(
-                horizontal: mark == null ? 8 : 14,
+                horizontal: (mark == null ? 8 : 14) - (narrow ? 4 : 0),
                 vertical: 10,
               ),
               decoration: BoxDecoration(
@@ -129,7 +138,7 @@ class _ChoiceTileState extends State<ChoiceTile> {
                   : Row(
                       children: [
                         Expanded(child: text),
-                        const SizedBox(width: 8),
+                        SizedBox(width: narrow ? 4 : 8),
                         TweenAnimationBuilder<double>(
                           tween: Tween(end: selected ? 1 : 0),
                           duration: _motion(context, 420),
@@ -179,7 +188,7 @@ class SettingTitle extends StatelessWidget {
   Widget build(BuildContext context) => Text(
     text,
     style: const TextStyle(
-      fontSize: 14,
+      fontSize: 16,
       fontWeight: FontWeight.w600,
       color: AppTheme.textPrimary,
     ),
@@ -410,9 +419,9 @@ class _CopiesStepperState extends State<CopiesStepper> {
                 key: ValueKey(value),
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  fontSize: widget.compact ? 15 : 18,
+                  fontSize: widget.compact ? 14 : 16,
                   height: 1.4,
-                  fontWeight: FontWeight.w700,
+                  fontWeight: FontWeight.w600,
                   color: AppTheme.textPrimary,
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),

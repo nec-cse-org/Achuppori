@@ -45,8 +45,8 @@ class PrintActionBar extends StatelessWidget {
                     Text(
                       amount,
                       style: const TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w700,
+                        fontSize: 18,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                   ],

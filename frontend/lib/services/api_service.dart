@@ -340,6 +340,8 @@ class ApiService {
         ? 'image/png'
         : ['jpg', 'jpeg'].contains(extension)
         ? 'image/jpeg'
+        : extension == 'docx'
+        ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
         : 'application/pdf';
     final response = await _send(guestAllowed: true, (headers) async {
       // A multipart request is single-use, and sets its own content type.

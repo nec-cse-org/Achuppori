@@ -15,7 +15,7 @@ from app.config.security import guest_owner
 from app.db.models.document import Document, DocumentStatus
 from app.utils.errors import AppException
 from app.utils.crypto import compute_file_sha256
-from app.utils.file_security import validate_file_content, generate_safe_filename
+from app.utils.file_security import WORD_MIME_TYPE, validate_file_content, generate_safe_filename
 from app.services.storage_budget import resize
 from app.services.storage_service import storage_service
 
@@ -43,6 +43,19 @@ class DocumentService:
             from app.utils.security_events import emit
             emit("parser_failed")
             raise AppException(400, 'INVALID_FILE', 'Document is invalid, contains active content, or exceeds processing limits.')
+
+    @staticmethod
+    def convert_word(file_path: Path) -> None:
+        """Replace an uploaded Word document with its PDF."""
+        from app.utils.parser_sandbox import ParserBusyError, convert_word
+        try:
+            convert_word(file_path, file_path)
+        except ParserBusyError:
+            raise AppException(429, "UPLOAD_BUSY", "Document processing is busy. Please try again shortly.")
+        except ValueError:
+            from app.utils.security_events import emit
+            emit("parser_failed")
+            raise AppException(400, "WORD_FAILED", "The Word file could not be converted.")
 
     @classmethod
     async def process_and_save_upload(cls, db, file, user_id=None, session_token=""):
@@ -116,6 +129,13 @@ class DocumentService:
         try:
             validated_mime, extension = validate_file_content(
                 header_bytes=header_bytes, filename=original_filename, content_type=file.content_type)
+            converted = validated_mime == WORD_MIME_TYPE
+            if converted:
+                # Conversions differ slightly each time; the original identifies the file for order recovery.
+                sha256_hash = compute_file_sha256(str(temp_file_path))
+                await run_in_threadpool(cls.convert_word, temp_file_path)
+                original_filename = os.path.splitext(original_filename)[0] + ".pdf"
+                validated_mime, extension = "application/pdf", ".pdf"
             pages = await run_in_threadpool(cls.inspect_and_count_pages, temp_file_path, validated_mime)
         except Exception as e:
             if temp_file_path.exists():
@@ -126,14 +146,14 @@ class DocumentService:
         if len(original_filename) > 255:
             original_filename = os.path.splitext(original_filename)[0][:255 - len(extension)] + extension
 
-        # A rebuilt PDF can differ slightly in size from the upload.
+        # A rebuilt PDF can differ slightly in size from the upload; one made from Word can differ freely.
         stored_size = temp_file_path.stat().st_size
-        if stored_size > min(max_bytes, total_size + 1024 * 1024):
+        if stored_size > (max_bytes if converted else min(max_bytes, total_size + 1024 * 1024)):
             temp_file_path.unlink()
             raise AppException(400, 'INVALID_FILE', 'Document is invalid, contains active content, or exceeds processing limits.')
 
-        # Compute SHA-256 hash
-        sha256_hash = compute_file_sha256(str(temp_file_path))
+        if not converted:
+            sha256_hash = compute_file_sha256(str(temp_file_path))
 
         # Generate unique storage details
         doc_id = reservation.document_id

@@ -91,7 +91,7 @@ def main():
         assert rejected.returncode != 0, 'Preflight accepted incomplete production settings'
         assert 'Configure:' in rejected.stderr, rejected.stderr
         print('PASS: production startup, non-root/read-only runtime, private docs, staff Access enforcement, '
-              'simulation rejection, worker readiness, Linux PDF sandbox, preflight rejection.')
+              'simulation rejection, worker readiness, Linux PDF and Word sandbox, preflight rejection.')
         print('Isolated SQLite smoke only; college MySQL/Apache/providers/printer remain deployment checks.')
     finally:
         docker('rm', '-f', name, check=False)

@@ -139,10 +139,12 @@ class ApiError implements Exception {
     'REFUND_FAILED' || 'REFUND_REVIEW_REQUIRED' =>
       'The refund needs review. Check its status with the attendant.',
     'MISSING_DOCUMENT' => 'Select a document.',
-    'UNSUPPORTED_TYPE' => 'Choose a PDF, PNG or JPG file.',
+    'UNSUPPORTED_TYPE' => 'Choose a PDF, Word, PNG or JPG file.',
     'INVALID_FILENAME' => 'Rename the file and try again.',
     'INVALID_FILE' ||
     'DOCUMENT_TIMEOUT' => 'Unable to process this file. Choose another.',
+    'WORD_FAILED' =>
+      'This Word file could not be converted. Save it as a PDF and add that.',
     'FILE_TOO_LARGE' => 'File exceeds the upload limit. Choose a smaller file.',
     'STORAGE_QUOTA' =>
       'Storage limit reached. Remove unused documents or try again later.',
@@ -161,8 +163,10 @@ class ApiError implements Exception {
     'MIXED_COLOUR' => 'Colour and black and white files need separate orders. Use one colour setting for all files.',
     'MIXED_BINDING' => 'Choose the same binding edge for all two-sided files.',
     'MIXED_PAPER_SIZE' => 'Files with different paper sizes need separate orders. Use one paper size for all files.',
-    'PRINTER_NO_LONGER_SUITABLE' => 'Your printer can no longer print this order. Cancel for a full refund.',
-    'CUPS_JOB_MISMATCH' => 'The printer status could not be confirmed. Ask the attendant.',
+    'PRINTER_NO_LONGER_SUITABLE' =>
+      'Your printer can no longer print this order. Cancel for a full refund.',
+    'CUPS_JOB_MISMATCH' =>
+      'The printer status could not be confirmed. Ask the attendant.',
     'PRINTER_MISMATCH' =>
       'This printer does not match your order. Choose another printer.',
     'INVALID_EMAIL_DOMAIN' =>
@@ -276,8 +280,7 @@ class ApiError implements Exception {
       'Payment is confirmed. Use Check payment status to open your order.',
     'PAYMENT_RECONCILING' || 'PAYMENT_NOT_CAPTURED' || 'PAYMENT_REQUIRED' => 'Payment confirmation is pending. Do not pay again if money was debited. Use Check payment status.',
     'PAYMENT_REFUNDED' => 'Payment refunded.',
-    'PAYMENT_MODE_CHANGED' =>
-      'This checkout has closed. Check your payment status before placing a new order.',
+    'PAYMENT_MODE_CHANGED' => 'This checkout has closed. Check your payment status before placing a new order.',
     'PAYMENT_CONFIGURATION_CHANGED' ||
     'PAYMENT_CONFLICT' ||
     'RECONCILIATION_REVIEW' =>

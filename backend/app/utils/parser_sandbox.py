@@ -7,6 +7,7 @@ import sys
 import stat
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 _slots = threading.BoundedSemaphore(2)
@@ -15,6 +16,9 @@ _PREVIEW_WAIT_SECONDS = 8
 _document_waiters = threading.BoundedSemaphore(8)
 _DOCUMENT_WAIT_SECONDS = 20
 MAX_OUTPUT = 100 * 1024 * 1024
+_word_slot = threading.BoundedSemaphore(1)
+_WORD_SECONDS = 60
+_WORD_RESTART = 81
 
 
 class ParserBusyError(ValueError):
@@ -84,3 +88,47 @@ def run_parser(payload, output=None):
             return data
     finally:
         _slots.release()
+
+
+def _clear_word_sockets():
+    """The converter may create its local socket in /tmp but not delete it."""
+    for leftover in Path('/tmp').glob('OSL_PIPE_*'):
+        leftover.unlink(missing_ok=True)
+
+
+def convert_word(source, output):
+    """Convert an uploaded .docx to PDF. The caller inspects the result like any uploaded PDF."""
+    # One at a time: a conversion uses more memory than the other document work.
+    if not _document_waiters.acquire(blocking=False):
+        raise ParserBusyError('Document processors are busy.')
+    try:
+        if not _word_slot.acquire(timeout=_DOCUMENT_WAIT_SECONDS):
+            raise ParserBusyError('Document processors are busy.')
+    finally:
+        _document_waiters.release()
+    try:
+        with tempfile.TemporaryDirectory(prefix='achuppori-word-') as folder:
+            document = Path(folder) / 'output.docx'
+            shutil.copyfile(source, document)
+            command = [sys.executable, '-I', str(Path(__file__).with_name('word_converter.py')), str(document)]
+            env = {k: v for k, v in os.environ.items() if k.upper() in {'SYSTEMROOT', 'PATH'}}
+            deadline = time.monotonic() + _WORD_SECONDS
+            try:
+                # The converter prepares a new profile, then asks to be started again.
+                for _ in range(2):
+                    result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                            stderr=subprocess.DEVNULL, env=env,
+                                            timeout=max(1, deadline - time.monotonic()))
+                    _clear_word_sockets()
+                    if result.returncode != _WORD_RESTART:
+                        break
+            except subprocess.TimeoutExpired:
+                raise ValueError('Word conversion timed out.')
+            produced = Path(folder) / 'output.pdf'
+            if (result.returncode or not produced.is_file() or produced.is_symlink()
+                    or produced.lstat().st_nlink != 1 or not 0 < produced.stat().st_size <= MAX_OUTPUT):
+                raise ValueError('Word conversion failed or exceeded its limits.')
+            shutil.copyfile(produced, output)
+    finally:
+        _clear_word_sockets()
+        _word_slot.release()

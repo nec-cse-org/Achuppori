@@ -243,14 +243,16 @@ class _PrintOptionsScreenState extends State<PrintOptionsScreen> {
   }
 
   Future<void> _appendFile(String name, Uint8List bytes) async {
-    final file = await preparePrintFile(name, bytes);
-    if (!mounted) return;
+    final file = preparePrintFile(name, bytes);
     final doc = await _apiService.uploadDocumentBytes(
       bytes: file.bytes,
       filename: file.name,
     );
     if (!mounted) return;
-    DocumentBytesCache.put(doc.id, file.bytes);
+    // The server turned a Word file into the PDF it previews.
+    if (!file.name.toLowerCase().endsWith('.docx')) {
+      DocumentBytesCache.put(doc.id, file.bytes);
+    }
     setState(
       () => _configs.add(
         DocumentPrintConfig(
@@ -302,7 +304,7 @@ class _PrintOptionsScreenState extends State<PrintOptionsScreen> {
       throw const PrintFileError(orderFileLimitMessage);
     }
     for (final file in files) {
-      final bytes = await readPrintFile(file);
+      final bytes = await file.readAsBytes();
       if (!mounted) return;
       await _appendFile(file.name, bytes);
     }
@@ -550,7 +552,7 @@ class _PrintOptionsScreenState extends State<PrintOptionsScreen> {
       Expanded(
         child: Text(
           '${_configs.length} ${_single ? 'document' : 'documents'}',
-          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
         ),
       ),
       OutlinedButton.icon(
@@ -651,7 +653,7 @@ class _PrintOptionsScreenState extends State<PrintOptionsScreen> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
-                              fontSize: 15,
+                              fontSize: 14,
                               height: 1.4,
                               fontWeight: FontWeight.w600,
                             ),
@@ -659,7 +661,7 @@ class _PrintOptionsScreenState extends State<PrintOptionsScreen> {
                           Text(
                             '${doc.pages} ${doc.pages == 1 ? 'page' : 'pages'} \u00b7 ${doc.formattedSize}',
                             style: const TextStyle(
-                              fontSize: 13,
+                              fontSize: 12,
                               color: AppTheme.textSecondary,
                             ),
                           ),
@@ -732,8 +734,8 @@ class _PrintOptionsScreenState extends State<PrintOptionsScreen> {
                           Text(
                             '\u20b9${c.estimatedCost.toStringAsFixed(2)}',
                             style: const TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
                               fontFeatures: [FontFeature.tabularFigures()],
                             ),
                           ),
