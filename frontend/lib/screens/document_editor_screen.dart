@@ -304,14 +304,24 @@ class _DocumentEditorScreenState extends State<DocumentEditorScreen> {
     Row(
       children: [
         const Expanded(child: SettingTitle('Pages')),
-        TextButton.icon(
+        OutlinedButton.icon(
           onPressed: _choosePages,
           icon: const Icon(Icons.grid_view_rounded, size: 17),
           label: const Text('Choose pages'),
+          style: OutlinedButton.styleFrom(
+            foregroundColor: AppTheme.primary,
+            backgroundColor: AppTheme.primarySurface,
+            minimumSize: const Size(0, 42),
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            side: const BorderSide(color: AppTheme.primaryBorder),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
         ),
       ],
     ),
-    const SizedBox(height: 6),
+    const SizedBox(height: 10),
     Row(
       children: [
         for (final (index, option) in const [
