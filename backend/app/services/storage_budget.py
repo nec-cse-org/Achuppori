@@ -139,9 +139,13 @@ def migrate_storage_budget(db):
 def settle(db, reservation, actual):
     if actual < 0 or actual > reservation.amount:
         raise AppException(413, 'STORAGE_QUOTA', 'Document output exceeds reserved capacity.')
+    resize(db, reservation, actual)
+    reservation.state = 'stored'
+
+
+def resize(db, reservation, actual):
     difference = reservation.amount - actual
     for key in ('global', reservation.owner_key):
         db.execute(update(StorageBudget).where(StorageBudget.key == key).values(
             bytes_used=StorageBudget.bytes_used - difference))
     reservation.amount = actual
-    reservation.state = 'stored'

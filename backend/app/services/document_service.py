@@ -16,15 +16,27 @@ from app.db.models.document import Document, DocumentStatus
 from app.utils.errors import AppException
 from app.utils.crypto import compute_file_sha256
 from app.utils.file_security import validate_file_content, generate_safe_filename
+from app.services.storage_budget import resize
 from app.services.storage_service import storage_service
 
 
 class DocumentService:
     @staticmethod
     def inspect_and_count_pages(file_path: Path, mime_type: str) -> int:
+        """Count the pages. A PDF with a damaged index is replaced by a rebuilt copy that passes."""
         from app.utils.parser_sandbox import ParserBusyError, run_parser
+        path = Path(file_path)
+        request = {'operation': 'inspect', 'path': path, 'mime': mime_type}
         try:
-            return run_parser({'operation': 'inspect', 'path': Path(file_path), 'mime': mime_type})['pages']
+            try:
+                return run_parser(request)['pages']
+            except ParserBusyError:
+                raise
+            except ValueError:
+                if mime_type != 'application/pdf':
+                    raise
+                run_parser({'operation': 'repair', 'path': path}, output=path)
+                return run_parser(request)['pages']
         except ParserBusyError:
             raise AppException(429, "UPLOAD_BUSY", "Document processing is busy. Please try again shortly.")
         except (ValueError, TimeoutError):
@@ -114,6 +126,12 @@ class DocumentService:
         if len(original_filename) > 255:
             original_filename = os.path.splitext(original_filename)[0][:255 - len(extension)] + extension
 
+        # A rebuilt PDF can differ slightly in size from the upload.
+        stored_size = temp_file_path.stat().st_size
+        if stored_size > min(max_bytes, total_size + 1024 * 1024):
+            temp_file_path.unlink()
+            raise AppException(400, 'INVALID_FILE', 'Document is invalid, contains active content, or exceeds processing limits.')
+
         # Compute SHA-256 hash
         sha256_hash = compute_file_sha256(str(temp_file_path))
 
@@ -147,7 +165,7 @@ class DocumentService:
             stored_filename=stored_filename,
             storage_key=storage_key,
             mime_type=validated_mime,
-            file_size=total_size,
+            file_size=stored_size,
             sha256=sha256_hash,
             page_count=pages,
             status=DocumentStatus.ACTIVE,
@@ -155,6 +173,8 @@ class DocumentService:
         )
         if total_size != reservation.amount:
             raise AppException(400, "UPLOAD_SIZE_CHANGED", "Upload size changed during processing.")
+        if stored_size != total_size:
+            resize(db, reservation, stored_size)
         db.add(document)
         reservation.state = "stored"
         db.commit()

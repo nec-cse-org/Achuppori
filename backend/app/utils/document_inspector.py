@@ -254,8 +254,22 @@ def merge(items, output):
     return len(writer.pages)
 
 
+def repair(path, output):
+    """Rebuild a PDF whose index is damaged, as PDF viewers do. The caller inspects the result."""
+    import fitz
+    from pathlib import Path
+    # A partly downloaded file has no end marker. Rebuilding it would lose pages unnoticed.
+    if b'startxref' not in Path(path).read_bytes()[-2048:]:
+        raise ValueError('PDF is incomplete.')
+    with fitz.open(path, filetype='pdf') as pdf:
+        pdf.save(output, garbage=1, deflate=True, use_objstms=1, encryption=fitz.PDF_ENCRYPT_KEEP)
+        return len(pdf)
+
+
 def process(request):
     operation = request['operation']
+    if operation == 'repair':
+        return repair(request['path'], request['output'])
     if operation == 'inspect':
         return inspect(request['path'], request['mime'])
     if operation == 'preview':
