@@ -87,6 +87,8 @@ def test_station_id_must_match_device_token(client, test_print_server, test_agen
 
 
 def test_ended_guest_capability_cannot_be_reused(client):
+    from tests.conftest import sign_out
+    sign_out(client)
     session = client.post('/api/sessions').json()['token']
     headers = {'X-Customer-Session': session}
     assert client.delete('/api/sessions/current', headers=headers).status_code == 200

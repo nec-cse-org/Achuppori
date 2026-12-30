@@ -338,6 +338,7 @@ class _UploadScreenState extends State<UploadScreen>
 
     final List<int> fileBytes = rawBytes;
 
+    name = printFileName(name, fileBytes);
     final secError = validatePrintFile(name, fileBytes);
     if (secError != null) {
       setState(() => _uploadError = secError);
@@ -438,11 +439,7 @@ class _UploadScreenState extends State<UploadScreen>
       // file_picker v13: pickFiles() returns List<PlatformFile> directly.
       // An empty list means the user dismissed the picker without selecting.
       final List<PlatformFile> files =
-          await (widget.pickFiles?.call() ??
-              FilePicker.pickFiles(
-                type: FileType.custom,
-                allowedExtensions: printFileExtensions,
-              ));
+          await (widget.pickFiles?.call() ?? pickPrintFiles());
 
       // User cancelled the picker: nothing to do.
       if (!mounted || files.isEmpty) return;
@@ -468,7 +465,9 @@ class _UploadScreenState extends State<UploadScreen>
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _uploadError = 'Unable to open this file. Choose another.';
+        _uploadError = e is PlatformException && e.code == 'explorer_not_found'
+            ? 'No file manager available. Enable the Files app in phone settings.'
+            : 'Unable to open this file. Choose another.';
       });
     }
   }

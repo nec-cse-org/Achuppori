@@ -4,9 +4,10 @@ import '../widgets/app_scaffold.dart';
 import '../widgets/help_action.dart';
 import '../widgets/user_action.dart';
 
+import 'dart:math' as math;
 import 'dart:typed_data';
+import 'dart:ui' show PointerDeviceKind;
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../config/messages.dart';
@@ -17,6 +18,8 @@ import '../models/document.dart';
 import '../services/api_error.dart';
 import '../services/api_service.dart';
 import '../services/document_bytes_cache.dart';
+import '../widgets/document_preview_dialog.dart';
+import '../widgets/print_choices.dart';
 import '../widgets/real_document_preview.dart';
 import 'document_editor_screen.dart';
 import 'order_summary_screen.dart';
@@ -142,27 +145,34 @@ class _PrintOptionsScreenState extends State<PrintOptionsScreen> {
     super.dispose();
   }
 
+  /// With one file, the settings beside it are that file's settings.
+  bool get _single => _configs.length == 1;
+
+  void _adoptSingleSettings() {
+    if (!_single) return;
+    final only = _configs.first;
+    _globalCopies = only.copies;
+    _globalOrientation = only.orientation;
+    _globalSides = only.sides;
+    _configs.first = only.copyWith(
+      hasCustomSettings: false,
+      hasCustomCopies: false,
+    );
+  }
+
   void _applyGlobalSettingsToDefaults() {
     for (int i = 0; i < _configs.length; i++) {
-      // Colour and paper size apply to the whole order: one printer prints it.
-      if (_configs[i].isColor != _globalIsColor ||
-          _configs[i].paperSize != _globalPaperSize) {
-        _configs[i] = _configs[i].copyWith(
-          isColor: _globalIsColor,
-          paperSize: _globalPaperSize,
-        );
-      }
-      if (!_configs[i].hasCustomSettings) {
-        _configs[i] = _configs[i].copyWith(
-          copies: _configs[i].hasCustomCopies
-              ? _configs[i].copies
-              : _globalCopies,
-          isColor: _globalIsColor,
-          paperSize: _globalPaperSize,
-          orientation: _globalOrientation,
-          sides: _globalSides,
-        );
-      }
+      final c = _configs[i];
+      final ownLayout = !_single && c.hasCustomSettings;
+      final ownCopies = !_single && c.hasCustomCopies;
+      _configs[i] = c.copyWith(
+        // Colour and paper size apply to the whole order: one printer prints it.
+        isColor: _globalIsColor,
+        paperSize: _globalPaperSize,
+        copies: ownCopies ? c.copies : _globalCopies,
+        orientation: ownLayout ? c.orientation : _globalOrientation,
+        sides: ownLayout ? c.sides : _globalSides,
+      );
     }
   }
 
@@ -173,16 +183,12 @@ class _PrintOptionsScreenState extends State<PrintOptionsScreen> {
     });
   }
 
-  void _updateDocumentCopies(int index, int delta) {
-    setState(() {
-      final current = _configs[index];
-      final newCopies = (current.copies + delta).clamp(1, 100);
-      _configs[index] = current.copyWith(
-        copies: newCopies,
-        hasCustomCopies: true,
-      );
-    });
-  }
+  void _setDocumentCopies(int index, int copies) => setState(
+    () => _configs[index] = _configs[index].copyWith(
+      copies: copies,
+      hasCustomCopies: copies != _globalCopies,
+    ),
+  );
 
   double get _totalEstimatedTotal {
     return _configs.fold(0.0, (sum, c) => sum + c.estimatedCost) +
@@ -220,6 +226,7 @@ class _PrintOptionsScreenState extends State<PrintOptionsScreen> {
           isColor: _globalIsColor,
           paperSize: _globalPaperSize,
         );
+        _adoptSingleSettings();
       });
     }
   }
@@ -229,6 +236,7 @@ class _PrintOptionsScreenState extends State<PrintOptionsScreen> {
 
     setState(() {
       final id = _configs.removeAt(index).document.id;
+      _adoptSingleSettings();
       _apiService.discardUpload(id);
       widget.onRemoved?.call(id);
     });
@@ -288,10 +296,7 @@ class _PrintOptionsScreenState extends State<PrintOptionsScreen> {
   }
 
   Future<void> _pickMoreFiles() => _addDocuments(() async {
-    final files = await FilePicker.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: printFileExtensions,
-    );
+    final files = await pickPrintFiles();
     if (!mounted) return;
     if (_configs.length + files.length > maxOrderFiles) {
       throw const PrintFileError(orderFileLimitMessage);
@@ -352,124 +357,64 @@ class _PrintOptionsScreenState extends State<PrintOptionsScreen> {
         message: 'Adding file to print job...',
         child: LayoutBuilder(
           builder: (context, constraints) {
+            final wide = constraints.maxWidth >= 900;
+            final gutter = constraints.maxWidth < 600 ? 16.0 : 24.0;
+            final notices = [
+              if (_isDragging) _buildDropNotice(),
+              if (_errorMessage != null) _buildErrorBanner(),
+            ];
+            Widget inset(Widget child) => Padding(
+              padding: EdgeInsets.symmetric(horizontal: gutter),
+              child: child,
+            );
             return SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
+              padding: const EdgeInsets.symmetric(vertical: 20),
               child: Center(
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 720),
+                  constraints: BoxConstraints(maxWidth: wide ? 1080 : 680),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      // Drag indicator banner
-                      if (_isDragging) ...[
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 14,
-                          ),
-                          decoration: BoxDecoration(
-                            color: AppTheme.primarySurface,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: AppTheme.primary,
-                              width: 2,
-                            ),
-                          ),
-                          child: const Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
+                      for (final notice in notices) ...[
+                        inset(notice),
+                        const SizedBox(height: 14),
+                      ],
+                      if (wide)
+                        inset(
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Icon(
-                                Icons.file_download_rounded,
-                                color: AppTheme.primary,
-                                size: 20,
-                              ),
-                              SizedBox(width: 8),
-                              Text(
-                                'Drop files to add',
-                                style: TextStyle(
-                                  color: AppTheme.primary,
-                                  fontWeight: FontWeight.w600,
-                                  fontSize: 13,
+                              Expanded(
+                                flex: 6,
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    _buildDocumentsHeader(),
+                                    const SizedBox(height: 12),
+                                    for (final (index, c)
+                                        in _configs.indexed) ...[
+                                      if (index > 0) const SizedBox(height: 12),
+                                      _buildDocumentCard(c, index),
+                                    ],
+                                  ],
                                 ),
                               ),
+                              const SizedBox(width: 24),
+                              Expanded(flex: 5, child: _buildSettingsCard()),
                             ],
                           ),
-                        ),
+                        )
+                      else ...[
+                        inset(_buildDocumentsHeader()),
                         const SizedBox(height: 12),
+                        if (_single)
+                          inset(_buildDocumentCard(_configs.first, 0))
+                        else
+                          _buildDocumentStrip(constraints.maxWidth, gutter),
+                        const SizedBox(height: 16),
+                        inset(_buildSettingsCard()),
                       ],
-
-                      // Error Banner
-                      if (_errorMessage != null) ...[
-                        _buildErrorBanner(),
-                        const SizedBox(height: 12),
-                      ],
-
-                      // Global Settings
-                      _buildGlobalSettingsCard(),
-                      const SizedBox(height: 16),
-
-                      // Documents header + add button
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          Text(
-                            '${_configs.length} Document${_configs.length == 1 ? '' : 's'}',
-                            style: const TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                              color: AppTheme.textPrimary,
-                            ),
-                          ),
-                          OutlinedButton(
-                            onPressed: _isUploadingMore ? null : _pickMoreFiles,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 6,
-                              ),
-                              decoration: BoxDecoration(
-                                border: Border.all(color: AppTheme.border),
-                                borderRadius: BorderRadius.circular(8),
-                                color: AppTheme.surfaceWhite,
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  if (_isUploadingMore)
-                                    const SizedBox(
-                                      width: 12,
-                                      height: 12,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 1.5,
-                                        color: AppTheme.primary,
-                                      ),
-                                    )
-                                  else
-                                    const Icon(
-                                      Icons.add_rounded,
-                                      size: 14,
-                                      color: AppTheme.primary,
-                                    ),
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    _isUploadingMore ? 'Adding...' : 'Add file',
-                                    style: const TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                      color: AppTheme.primary,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-
-                      // Document list
-                      _buildDocumentList(constraints.maxWidth),
                     ],
                   ),
                 ),
@@ -482,6 +427,30 @@ class _PrintOptionsScreenState extends State<PrintOptionsScreen> {
       bottomNavigationBar: _buildBottomBar(),
     );
   }
+
+  Widget _buildDropNotice() => Container(
+    padding: const EdgeInsets.all(14),
+    decoration: BoxDecoration(
+      color: AppTheme.primarySurface,
+      borderRadius: BorderRadius.circular(14),
+      border: Border.all(color: AppTheme.primary, width: 1.75),
+    ),
+    child: const Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Icon(Icons.file_download_rounded, color: AppTheme.primary, size: 20),
+        SizedBox(width: 8),
+        Text(
+          'Drop files to add',
+          style: TextStyle(
+            color: AppTheme.primary,
+            fontWeight: FontWeight.w600,
+            fontSize: 13,
+          ),
+        ),
+      ],
+    ),
+  );
 
   Widget _buildErrorBanner() {
     return Container(
@@ -520,526 +489,303 @@ class _PrintOptionsScreenState extends State<PrintOptionsScreen> {
     );
   }
 
-  Widget _buildGlobalSettingsCard() {
+  static final _cardDecoration = BoxDecoration(
+    color: AppTheme.surfaceWhite,
+    borderRadius: BorderRadius.circular(20),
+    border: Border.all(color: AppTheme.border),
+    boxShadow: AppTheme.cardShadow,
+  );
+
+  Widget _buildSettingsCard() {
+    const gap = SizedBox(height: 20);
     return Container(
-      decoration: BoxDecoration(
-        color: AppTheme.surfaceWhite,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppTheme.border),
-        boxShadow: AppTheme.cardShadow,
-      ),
+      decoration: _cardDecoration,
+      padding: const EdgeInsets.fromLTRB(18, 14, 18, 20),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Header
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+          Row(
+            children: [
+              Expanded(
+                child: SettingTitle(_single ? 'Copies' : 'Copies of each file'),
+              ),
+              CopiesStepper(
+                value: _globalCopies,
+                onChanged: (v) => _updateGlobalSetting(() => _globalCopies = v),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          const Divider(height: 1, color: AppTheme.border),
+          const SizedBox(height: 18),
+          ColorChoice(
+            isColor: _globalIsColor,
+            monoRate: _pricing?.monochromeRate,
+            colorRate: _pricing?.colorRate,
+            onChanged: (v) => _updateGlobalSetting(() => _globalIsColor = v),
+          ),
+          gap,
+          SidesChoice(
+            sides: _globalSides,
+            onChanged: (v) => _updateGlobalSetting(() => _globalSides = v),
+          ),
+          gap,
+          OrientationChoice(
+            orientation: _globalOrientation,
+            onChanged: (v) =>
+                _updateGlobalSetting(() => _globalOrientation = v),
+          ),
+          gap,
+          PaperChoice(
+            paper: _globalPaperSize,
+            onChanged: (v) => _updateGlobalSetting(() => _globalPaperSize = v),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDocumentsHeader() => Row(
+    children: [
+      Expanded(
+        child: Text(
+          '${_configs.length} ${_single ? 'document' : 'documents'}',
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+        ),
+      ),
+      OutlinedButton.icon(
+        onPressed: _isUploadingMore ? null : _pickMoreFiles,
+        icon: const Icon(Icons.add_rounded, size: 18),
+        label: const Text('Add file'),
+        style: OutlinedButton.styleFrom(
+          foregroundColor: AppTheme.primary,
+          backgroundColor: AppTheme.surfaceWhite,
+          minimumSize: const Size(0, 42),
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          side: const BorderSide(color: AppTheme.border),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+      ),
+    ],
+  );
+
+  /// Several files side by side, so the settings below stay in reach.
+  Widget _buildDocumentStrip(double maxWidth, double gutter) =>
+      ScrollConfiguration(
+        behavior: ScrollConfiguration.of(context).copyWith(
+          dragDevices: PointerDeviceKind.values.toSet(),
+          scrollbars: false,
+        ),
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          clipBehavior: Clip.none,
+          padding: EdgeInsets.symmetric(horizontal: gutter),
+          child: IntrinsicHeight(
             child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text(
-                  'Default Settings',
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: AppTheme.textPrimary,
+                for (final (index, c) in _configs.indexed) ...[
+                  if (index > 0) const SizedBox(width: 12),
+                  SizedBox(
+                    // Leaves the next card showing at the edge.
+                    width: math.min(340, maxWidth - gutter * 2 - 28),
+                    child: _buildDocumentCard(c, index),
                   ),
-                ),
+                ],
               ],
             ),
           ),
-          const Divider(height: 1, color: AppTheme.border),
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final isWide = constraints.maxWidth >= 600;
-                if (isWide) {
-                  return Column(
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(child: _buildColorToggle()),
-                          const SizedBox(width: 12),
-                          Expanded(child: _buildCopiesField()),
-                          const SizedBox(width: 12),
-                          Expanded(child: _buildPaperSizeField()),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          Expanded(child: _buildOrientationToggle()),
-                          const SizedBox(width: 12),
-                          Expanded(child: _buildSidesToggle()),
-                        ],
-                      ),
-                    ],
-                  );
-                }
-                return Column(
-                  children: [
-                    _buildColorToggle(),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(child: _buildCopiesField()),
-                        const SizedBox(width: 10),
-                        Expanded(child: _buildPaperSizeField()),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    _buildOrientationToggle(),
-                    const SizedBox(height: 12),
-                    _buildSidesToggle(),
-                  ],
-                );
-              },
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // ── Settings Controls ────────────────────────────────────────────────────
-
-  Widget _buildColorToggle() {
-    return _settingGroup(
-      label: 'Color',
-      child: Row(
-        children: [
-          Expanded(
-            child: _togglePill(
-              label: 'B&W',
-              selected: !_globalIsColor,
-              onTap: () => _updateGlobalSetting(() => _globalIsColor = false),
-            ),
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: _togglePill(
-              label: 'Color',
-              selected: _globalIsColor,
-              onTap: () => _updateGlobalSetting(() => _globalIsColor = true),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildCopiesField() {
-    return _settingGroup(
-      label: 'Copies',
-      child: _copiesCounter(
-        value: _globalCopies,
-        onDecrement: _globalCopies > 1
-            ? () => _updateGlobalSetting(() => _globalCopies--)
-            : null,
-        onIncrement: _globalCopies < 100
-            ? () => _updateGlobalSetting(() => _globalCopies++)
-            : null,
-      ),
-    );
-  }
-
-  Widget _buildPaperSizeField() {
-    return _settingGroup(
-      label: 'Paper',
-      child: _dropdownField<String>(
-        value: _globalPaperSize,
-        items: const ['A4', 'Letter', 'Legal'],
-        onChanged: (val) {
-          if (val != null) _updateGlobalSetting(() => _globalPaperSize = val);
-        },
-      ),
-    );
-  }
-
-  Widget _buildOrientationToggle() {
-    return _settingGroup(
-      label: 'Orientation',
-      child: Row(
-        children: [
-          Expanded(
-            child: _togglePill(
-              label: 'Portrait',
-              selected: _globalOrientation == 'portrait',
-              onTap: () =>
-                  _updateGlobalSetting(() => _globalOrientation = 'portrait'),
-            ),
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: _togglePill(
-              label: 'Landscape',
-              selected: _globalOrientation == 'landscape',
-              onTap: () =>
-                  _updateGlobalSetting(() => _globalOrientation = 'landscape'),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSidesToggle() {
-    return _settingGroup(
-      label: 'Sides',
-      child: Row(
-        children: [
-          Expanded(
-            child: _togglePill(
-              label: '1-Sided',
-              selected: _globalSides == 'one-sided',
-              onTap: () =>
-                  _updateGlobalSetting(() => _globalSides = 'one-sided'),
-            ),
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: _togglePill(
-              label: '2-Sided',
-              selected: _globalSides != 'one-sided',
-              onTap: () => _updateGlobalSetting(
-                () => _globalSides = 'two-sided-long-edge',
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _settingGroup({required String label, required Widget child}) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: const TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w500,
-            color: AppTheme.textSecondary,
-          ),
         ),
-        const SizedBox(height: 5),
-        child,
-      ],
-    );
-  }
+      );
 
-  Widget _togglePill({
-    required String label,
-    required bool selected,
-    required VoidCallback onTap,
-  }) {
-    return Pressable(
-      label: label,
-      selected: selected,
-      radius: 7,
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 120),
-        height: 40,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: selected ? AppTheme.primarySurface : AppTheme.surfaceSubtle,
-          borderRadius: BorderRadius.circular(7),
-          border: Border.all(
-            color: selected ? AppTheme.primary : AppTheme.border,
-            width: selected ? 1.5 : 1,
-          ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-            color: selected ? AppTheme.primary : AppTheme.textSecondary,
-          ),
-        ),
-      ),
-    );
-  }
+  /// How this file differs from the settings shared by the order.
+  String _differences(DocumentPrintConfig c) => [
+    if (c.rangeOption != 'all')
+      c.isCustomRange ? 'Pages ${c.customRange}' : c.pageRangeDescription,
+    if (c.orientation != _globalOrientation)
+      c.orientation == 'landscape' ? 'Landscape' : 'Portrait',
+    if (c.sides != _globalSides) c.sides == 'one-sided' ? '1-Sided' : '2-Sided',
+  ].join(' \u00b7 ');
 
-  Widget _copiesCounter({
-    required int value,
-    required VoidCallback? onDecrement,
-    required VoidCallback? onIncrement,
-  }) {
-    return Container(
-      height: 40,
-      decoration: BoxDecoration(
-        color: AppTheme.surfaceSubtle,
-        borderRadius: BorderRadius.circular(7),
-        border: Border.all(color: AppTheme.border),
-      ),
-      child: Row(
-        children: [
-          Pressable(
-            label: 'Fewer copies',
-            radius: 7,
-            onTap: onDecrement,
-            child: SizedBox(
-              width: 40,
-              child: Icon(
-                Icons.remove_rounded,
-                size: 14,
-                color: onDecrement != null
-                    ? AppTheme.textSecondary
-                    : AppTheme.textMuted,
-              ),
-            ),
-          ),
-          Expanded(
-            child: Text(
-              '$value',
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: AppTheme.textPrimary,
-              ),
-            ),
-          ),
-          Pressable(
-            label: 'More copies',
-            radius: 7,
-            onTap: onIncrement,
-            child: SizedBox(
-              width: 40,
-              child: Icon(
-                Icons.add_rounded,
-                size: 14,
-                color: onIncrement != null
-                    ? AppTheme.textSecondary
-                    : AppTheme.textMuted,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _dropdownField<T>({
-    required T value,
-    required List<T> items,
-    required ValueChanged<T?> onChanged,
-  }) {
-    return Container(
-      height: 40,
-      padding: const EdgeInsets.symmetric(horizontal: 10),
-      decoration: BoxDecoration(
-        color: AppTheme.surfaceSubtle,
-        borderRadius: BorderRadius.circular(7),
-        border: Border.all(color: AppTheme.border),
-      ),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<T>(
-          value: value,
-          isExpanded: true,
-          style: const TextStyle(
-            fontFamily: AppTheme.userFont,
-            fontSize: 12,
-            color: AppTheme.textPrimary,
-            fontWeight: FontWeight.w500,
-          ),
-          items: items
-              .map(
-                (item) =>
-                    DropdownMenuItem<T>(value: item, child: Text('$item')),
-              )
-              .toList(),
-          onChanged: onChanged,
-        ),
-      ),
-    );
-  }
-
-  Widget _buildDocumentList(double maxWidth) {
-    return Column(
-      children: List.generate(_configs.length, (index) {
-        return Padding(
-          padding: EdgeInsets.only(bottom: index < _configs.length - 1 ? 8 : 0),
-          child: _buildDocumentRow(_configs[index], index),
-        );
-      }),
-    );
-  }
-
-  Widget _buildDocumentRow(DocumentPrintConfig c, int index) {
+  Widget _buildDocumentCard(DocumentPrintConfig c, int index) {
     final doc = c.document;
-    final hasCustom = c.hasCustomSettings;
-
-    return Pressable(
-      label: 'Edit ${doc.filename}',
-      includeChildSemantics: true,
-      radius: 10,
-      onTap: () => _openDocumentEditor(index),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        decoration: BoxDecoration(
-          color: AppTheme.surfaceWhite,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: hasCustom ? AppTheme.primaryBorder : AppTheme.border,
-            width: hasCustom ? 1.5 : 1,
-          ),
-          boxShadow: AppTheme.cardShadow,
-        ),
-        child: Row(
-          children: [
-            // Thumbnail
-            Container(
-              width: 32,
-              height: 38,
+    final differences = _differences(c);
+    return Container(
+      key: ValueKey(doc.id),
+      decoration: _cardDecoration,
+      padding: const EdgeInsets.all(14),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Pressable(
+            label: 'Preview ${doc.filename}',
+            radius: 10,
+            onTap: () => showDocumentPreview(context, c),
+            child: Container(
+              width: 96,
+              height: 122,
+              padding: const EdgeInsets.fromLTRB(8, 8, 4, 4),
               decoration: BoxDecoration(
-                color: AppTheme.surfaceSubtle,
-                borderRadius: BorderRadius.circular(4),
-                border: Border.all(color: AppTheme.border),
+                color: const Color(0xFFEAF1FD),
+                borderRadius: BorderRadius.circular(10),
               ),
-              clipBehavior: Clip.antiAlias,
-              child: RealDocumentPreview(document: doc, isThumbnail: true, isLandscape: c.orientation == 'landscape'),
+              child: RealDocumentPreview.of(c, isThumbnail: true),
             ),
-            const SizedBox(width: 12),
-
-            // Name + specs
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    doc.filename,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                      color: AppTheme.textPrimary,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 3),
-                  Wrap(
-                    spacing: 5,
-                    runSpacing: 5,
-                    children: [
-                      _specPill(c.isColor ? 'Color' : 'B&W'),
-                      _specPill('${c.copies}x'),
-                      _specPill(c.paperSize),
-                      if (hasCustom) ...[
-                        _specPill('Custom', highlighted: true),
-                      ],
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 10),
-
-            // Quick controls
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Price
-                Text(
-                  _pricing == null
-                      ? 'Price unavailable'
-                      : '₹${c.estimatedCost.toStringAsFixed(2)}',
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: AppTheme.textPrimary,
-                  ),
-                ),
-                const SizedBox(height: 4),
                 Row(
-                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // quick copies stepper
-                    Pressable(
-                      label: 'Fewer copies of ${doc.filename}',
-                      minSize: 32,
-                      onTap: c.copies > 1
-                          ? () => _updateDocumentCopies(index, -1)
-                          : null,
-                      child: Icon(
-                        Icons.remove_circle_outline_rounded,
-                        size: 16,
-                        color: c.copies > 1
-                            ? AppTheme.textSecondary
-                            : AppTheme.textMuted,
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            doc.filename,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 15,
+                              height: 1.4,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          Text(
+                            '${doc.pages} ${doc.pages == 1 ? 'page' : 'pages'} \u00b7 ${doc.formattedSize}',
+                            style: const TextStyle(
+                              fontSize: 13,
+                              color: AppTheme.textSecondary,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 5),
-                      child: Text(
-                        '${c.copies}',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: AppTheme.textPrimary,
+                    if (!_single)
+                      Pressable(
+                        label: 'Remove ${doc.filename}',
+                        minSize: 36,
+                        onTap: () => _removeDocument(index),
+                        child: const Icon(
+                          Icons.close_rounded,
+                          size: 18,
+                          color: AppTheme.textMuted,
                         ),
                       ),
-                    ),
-                    Pressable(
-                      label: 'More copies of ${doc.filename}',
-                      minSize: 32,
-                      onTap: () => _updateDocumentCopies(index, 1),
-                      child: const Icon(
-                        Icons.add_circle_outline_rounded,
-                        size: 16,
+                  ],
+                ),
+                if (differences.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      differences,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
                         color: AppTheme.primary,
                       ),
                     ),
+                  ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    _cardAction(
+                      icon: Icons.tune_rounded,
+                      text: 'Edit',
+                      label: 'Edit ${doc.filename}',
+                      onTap: () => _openDocumentEditor(index),
+                    ),
+                    _cardAction(
+                      icon: Icons.visibility_outlined,
+                      text: 'Preview',
+                      label: 'Open preview of ${doc.filename}',
+                      onTap: () => showDocumentPreview(context, c),
+                    ),
                   ],
                 ),
+                if (!_single) ...[
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 8,
+                      runSpacing: 4,
+                      children: [
+                        CopiesStepper(
+                          compact: true,
+                          of: doc.filename,
+                          value: c.copies,
+                          onChanged: (v) => _setDocumentCopies(index, v),
+                        ),
+                        if (_pricing != null)
+                          Text(
+                            '\u20b9${c.estimatedCost.toStringAsFixed(2)}',
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
               ],
             ),
-            const SizedBox(width: 6),
+          ),
+        ],
+      ),
+    );
+  }
 
-            // Remove
-            Pressable(
-              label: 'Remove ${doc.filename}',
-              minSize: 32,
-              onTap: _configs.length > 1 ? () => _removeDocument(index) : null,
-              child: Padding(
-                padding: const EdgeInsets.all(4),
-                child: Icon(
-                  Icons.close_rounded,
-                  size: 15,
-                  color: _configs.length > 1 ? AppTheme.textMuted : Theme.of(context).disabledColor,
-                ),
+  Widget _cardAction({
+    required IconData icon,
+    required String text,
+    required String label,
+    required VoidCallback onTap,
+  }) => Pressable(
+    label: label,
+    radius: 11,
+    onTap: onTap,
+    child: Container(
+      height: 40,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        color: AppTheme.primarySurface,
+        borderRadius: BorderRadius.circular(11),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 17, color: AppTheme.primary),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              text,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: AppTheme.primaryDark,
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
-    );
-  }
-
-  Widget _specPill(String label, {bool highlighted = false}) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(
-        color: highlighted ? AppTheme.primarySurface : AppTheme.surfaceSubtle,
-        borderRadius: BorderRadius.circular(4),
-        border: Border.all(
-          color: highlighted ? AppTheme.primaryBorder : AppTheme.border,
-        ),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: 10,
-          fontWeight: FontWeight.w500,
-          color: highlighted ? AppTheme.primary : AppTheme.textSecondary,
-        ),
-      ),
-    );
-  }
+    ),
+  );
 
   Widget _buildBottomBar() => PrintActionBar(
     details:

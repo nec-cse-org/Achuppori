@@ -108,7 +108,8 @@ class CustomerAuthService {
       if (refreshed) {
         return _accessToken;
       }
-    } else {
+    } else if (_accessToken != null || _currentUser != null) {
+      // Clearing also drops the files held in memory, so guests must not reach it.
       await _clearLocalSession();
     }
     return null;
@@ -118,6 +119,28 @@ class CustomerAuthService {
     'Content-Type': 'application/json',
     if (_accessToken != null) 'Authorization': 'Bearer $_accessToken',
   };
+
+  /// Renews a sign-in the server rejected before its stated expiry, such as after
+  /// the browser dropped its cookie. False when there is nothing left to renew.
+  Future<bool> renewAccess(String? rejected) async {
+    if (_refreshToken == null) return false;
+    if (_accessToken != rejected && !_isTokenExpired(_accessToken)) return true;
+    return _tryRefreshToken();
+  }
+
+  /// Sends an account request, renewing the sign-in once if it is rejected.
+  /// Null when signed out.
+  Future<http.Response?> _sendAuthorized(
+    Future<http.Response> Function(Map<String, String> headers) request,
+  ) async {
+    final token = await getValidAccessToken();
+    if (token == null) return null;
+    final response = await request(authHeaders);
+    if (response.statusCode != 401 || !await renewAccess(token)) {
+      return response;
+    }
+    return request(authHeaders);
+  }
 
   Future<void> _refreshProfileQuietly() async {
     final token = await getValidAccessToken();
@@ -403,10 +426,6 @@ class CustomerAuthService {
     String? email,
     String? emailOtp,
   }) async {
-    final token = await getValidAccessToken();
-    if (token == null) {
-      throw const ApiError('Session expired. Please sign in again.');
-    }
     final payload = <String, dynamic>{
       if (fullName != null) 'full_name': fullName.trim(),
       if (department != null) 'department': department.trim(),
@@ -414,16 +433,18 @@ class CustomerAuthService {
       if (emailOtp != null) 'email_otp': emailOtp.trim(),
     };
 
-    final res = await _client
-        .put(
-          Uri.parse('$_baseUrl/api/auth/me'),
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer $token',
-          },
-          body: jsonEncode(payload),
-        )
-        .timeout(const Duration(seconds: 10));
+    final res = await _sendAuthorized(
+      (headers) => _client
+          .put(
+            Uri.parse('$_baseUrl/api/auth/me'),
+            headers: headers,
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 10)),
+    );
+    if (res == null) {
+      throw const ApiError('Your session has expired. Sign in again.');
+    }
 
     final data = _decodeResponse(res);
     if (res.statusCode >= 400) {
@@ -474,17 +495,12 @@ class CustomerAuthService {
   }
 
   Future<List<PrintOrder>> fetchMyOrders() async {
-    final token = await getValidAccessToken();
-    if (token == null) return [];
-    final res = await _client
-        .get(
-          Uri.parse('$_baseUrl/api/orders/my'),
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer $token',
-          },
-        )
-        .timeout(const Duration(seconds: 12));
+    final res = await _sendAuthorized(
+      (headers) => _client
+          .get(Uri.parse('$_baseUrl/api/orders/my'), headers: headers)
+          .timeout(const Duration(seconds: 12)),
+    );
+    if (res == null) return [];
 
     final data = _decodeResponse(res);
     if (res.statusCode >= 400) {
@@ -503,17 +519,15 @@ class CustomerAuthService {
 
   /// Order notices for the nav-bar bell; empty when signed out.
   Future<List<OrderNotice>> fetchOrderNotices() async {
-    final token = await getValidAccessToken();
-    if (token == null) return [];
-    final res = await _client
-        .get(
-          Uri.parse('$_baseUrl/api/orders/notifications'),
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer $token',
-          },
-        )
-        .timeout(const Duration(seconds: 12));
+    final res = await _sendAuthorized(
+      (headers) => _client
+          .get(
+            Uri.parse('$_baseUrl/api/orders/notifications'),
+            headers: headers,
+          )
+          .timeout(const Duration(seconds: 12)),
+    );
+    if (res == null) return [];
     final data = _decodeResponse(res);
     if (res.statusCode >= 400) {
       throw ApiError.fromResponse(

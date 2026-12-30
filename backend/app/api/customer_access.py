@@ -14,6 +14,15 @@ from app.db.models.user import User, UserRole
 from app.utils.errors import AppException
 
 
+def _require_live_guest(db: Session, session: str):
+    from app.db.models.security_state import GuestSession
+    guest = db.get(GuestSession, hash_token(session))
+    if not guest or guest.revoked or guest.expires_at.replace(tzinfo=timezone.utc) <= datetime.now(timezone.utc):
+        raise AppException(401, 'SESSION_EXPIRED', 'Start a new customer session.')
+    if db.get(RevokedSession, hash_token(session)):
+        raise AppException(401, "SESSION_REVOKED", "This customer session has ended.")
+
+
 def identity(request: Request, db: Session):
     authorization = request.headers.get("authorization", "")
     bearer = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
@@ -44,13 +53,19 @@ def identity(request: Request, db: Session):
     if bearer and not bearer.startswith("sess_") and not user:
         raise AppException(401, "UNAUTHENTICATED", "Invalid or inactive customer account.")
     if not session and not user:
-        raise AppException(401, "UNAUTHENTICATED", "Start a customer session to continue.")
+        # Same code as an ended guest session: the client starts a new one. UNAUTHENTICATED
+        # means an account is needed, and must not make it discard a live guest session.
+        raise AppException(401, "SESSION_EXPIRED", "Start a customer session to continue.")
     if session.startswith('sess_'):
-        from app.db.models.security_state import GuestSession
-        guest = db.get(GuestSession, hash_token(session))
-        if not guest or guest.revoked or guest.expires_at.replace(tzinfo=timezone.utc) <= datetime.now(timezone.utc):
-            raise AppException(401, 'SESSION_EXPIRED', 'Start a new customer session.')
-    if session and db.get(RevokedSession, hash_token(session)):
+        try:
+            _require_live_guest(db, session)
+        except AppException:
+            if not user:
+                raise
+            # The account proves itself. A guest session that ended only stops
+            # granting access to guest records; it cannot lock its owner out.
+            session = ""
+    if user and db.get(RevokedSession, hash_token(bearer)):
         raise AppException(401, "SESSION_REVOKED", "This customer session has ended.")
     return session, user
 

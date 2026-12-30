@@ -6,7 +6,9 @@ import 'package:flutter/material.dart';
 
 import '../config/messages.dart';
 import '../config/theme.dart';
-import '../widgets/pressable.dart';
+import '../widgets/document_preview_dialog.dart';
+import '../widgets/page_picker.dart';
+import '../widgets/print_choices.dart';
 import '../models/document.dart';
 import '../widgets/real_document_preview.dart';
 
@@ -80,8 +82,7 @@ class _DocumentEditorScreenState extends State<DocumentEditorScreen> {
       hasCustomSettings:
           widget.defaultConfig == null ||
           _sides != widget.defaultConfig!.sides ||
-          _orientation != widget.defaultConfig!.orientation ||
-          _rangeOption != 'all',
+          _orientation != widget.defaultConfig!.orientation,
       hasCustomCopies: _copies != (widget.defaultConfig?.copies ?? 1),
     );
     Navigator.pop(context, updated);
@@ -108,7 +109,6 @@ class _DocumentEditorScreenState extends State<DocumentEditorScreen> {
   @override
   Widget build(BuildContext context) {
     final doc = widget.initialConfig.document;
-    final isLandscape = _orientation == 'landscape';
 
     return AppScaffold(
       appBar: AppBar(
@@ -146,41 +146,43 @@ class _DocumentEditorScreenState extends State<DocumentEditorScreen> {
       ),
       body: LayoutBuilder(
         builder: (context, constraints) {
-          final isWide = constraints.maxWidth >= 760;
-          final previewHeight = constraints.maxWidth < 600 ? 220.0 : 300.0;
-
-          if (isWide) {
-            return Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  flex: 5,
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(20),
-                    child: _buildPreviewCard(doc, isLandscape, previewHeight),
-                  ),
+          if (constraints.maxWidth >= 760) {
+            return Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1180),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      flex: 6,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(24, 24, 12, 24),
+                        child: _buildPreview(),
+                      ),
+                    ),
+                    Expanded(
+                      flex: 5,
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.fromLTRB(12, 24, 24, 24),
+                        child: _buildControlsCard(),
+                      ),
+                    ),
+                  ],
                 ),
-                const VerticalDivider(width: 1, color: AppTheme.border),
-                Expanded(
-                  flex: 6,
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(20),
-                    child: _buildControlsCard(),
-                  ),
-                ),
-              ],
+              ),
             );
           }
-
           return SingleChildScrollView(
             padding: const EdgeInsets.all(16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _buildPreviewCard(doc, isLandscape, previewHeight),
-                const SizedBox(height: 12),
+                SizedBox(
+                  height: (constraints.maxHeight * 0.52).clamp(260.0, 420.0),
+                  child: _buildPreview(),
+                ),
+                const SizedBox(height: 16),
                 _buildControlsCard(),
-                const SizedBox(height: 80),
               ],
             ),
           );
@@ -190,426 +192,186 @@ class _DocumentEditorScreenState extends State<DocumentEditorScreen> {
     );
   }
 
-  Widget _buildPreviewCard(
-    UploadedDocument doc,
-    bool isLandscape,
-    double height,
-  ) {
+  int _previewPageCount(List<int> selected) =>
+      selected.isEmpty ? widget.initialConfig.document.pages : selected.length;
+
+  Widget _buildPreview() {
+    final config = _currentConfig;
+    final pages = config.previewPages;
     return Container(
       decoration: BoxDecoration(
-        color: AppTheme.surfaceWhite,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppTheme.border),
-        boxShadow: AppTheme.cardShadow,
+        color: const Color(0xFFEAF1FD),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppTheme.primaryBorder),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      child: Stack(
         children: [
-          // Header
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Text(
-                  'Preview',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: AppTheme.textPrimary,
-                  ),
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color: _isColor
-                        ? AppTheme.primarySurface
-                        : AppTheme.surfaceSubtle,
-                    borderRadius: BorderRadius.circular(5),
-                    border: Border.all(
-                      color: _isColor
-                          ? AppTheme.primaryBorder
-                          : AppTheme.border,
-                    ),
-                  ),
-                  child: Text(
-                    _isColor ? 'Color' : 'B&W',
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w600,
-                      color: _isColor
-                          ? AppTheme.primary
-                          : AppTheme.textSecondary,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const Divider(height: 1, color: AppTheme.border),
-          // Preview area
-          SizedBox(
-            height: height,
+          Positioned.fill(
             child: Padding(
-              padding: const EdgeInsets.all(16),
+              // Page controls, or the enlarge button alone, sit below the page.
+              padding: EdgeInsets.fromLTRB(
+                16,
+                20,
+                16,
+                _previewPageCount(pages) == 1 ? 60 : 8,
+              ),
               child: RealDocumentPreview(
-                document: doc,
-                isLandscape: isLandscape,
+                document: config.document,
+                // An unfinished page range still shows the document.
+                selectedPages: pages.isEmpty ? null : pages,
+                isColor: _isColor,
+                isLandscape: _orientation == 'landscape',
+                copies: _copies,
+                paperSize: _paperSize,
               ),
             ),
           ),
-          const Divider(height: 1, color: AppTheme.border),
-          // Metadata strip
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceAround,
-              children: [
-                _metaItem('Type', doc.isPdf ? 'PDF' : 'Image'),
-                _dividerDot(),
-                _metaItem('Size', doc.formattedSize),
-                _dividerDot(),
-                _metaItem('Pages', '$_calculatedPages / ${doc.pages}'),
-              ],
+          Positioned(
+            bottom: 8,
+            right: 8,
+            child: IconButton.filled(
+              tooltip: 'Enlarge preview',
+              style: IconButton.styleFrom(
+                backgroundColor: AppTheme.surfaceWhite,
+                foregroundColor: AppTheme.primary,
+              ),
+              icon: const Icon(Icons.open_in_full_rounded, size: 18),
+              onPressed: pages.isEmpty
+                  ? null
+                  : () => showDocumentPreview(context, config),
             ),
           ),
         ],
       ),
     );
-  }
-
-  Widget _metaItem(String label, String value) {
-    return Column(
-      children: [
-        Text(
-          label,
-          style: const TextStyle(fontSize: 10, color: AppTheme.textMuted),
-        ),
-        const SizedBox(height: 2),
-        Text(
-          value,
-          style: const TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-            color: AppTheme.textPrimary,
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _dividerDot() {
-    return Container(width: 1, height: 20, color: AppTheme.border);
   }
 
   Widget _buildControlsCard() {
+    const gap = SizedBox(height: 20);
     return Container(
+      padding: const EdgeInsets.fromLTRB(18, 14, 18, 20),
       decoration: BoxDecoration(
         color: AppTheme.surfaceWhite,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(20),
         border: Border.all(color: AppTheme.border),
         boxShadow: AppTheme.cardShadow,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 14, 16, 14),
-            child: Text(
-              'Document Settings',
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                color: AppTheme.textPrimary,
+          Row(
+            children: [
+              const Expanded(child: SettingTitle('Copies')),
+              CopiesStepper(
+                value: _copies,
+                onChanged: (v) => setState(() => _copies = v),
               ),
-            ),
+            ],
           ),
+          const SizedBox(height: 14),
           const Divider(height: 1, color: AppTheme.border),
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Page Range
-                _sectionLabel('Page Range'),
-                const SizedBox(height: 8),
-                _buildRangeSelector(),
-                if (_rangeOption == 'custom') ...[
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: _rangeController,
-                    decoration: InputDecoration(
-                      hintText:
-                          'e.g. 1-3, 5, 7-${widget.initialConfig.document.pages}',
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 11,
-                      ),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(8),
-                        borderSide: const BorderSide(color: AppTheme.border),
-                      ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(8),
-                        borderSide: const BorderSide(color: AppTheme.border),
-                      ),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(8),
-                        borderSide: const BorderSide(
-                          color: AppTheme.primary,
-                          width: 1.5,
-                        ),
-                      ),
-                      filled: true,
-                      fillColor: AppTheme.surfaceWhite,
-                    ),
-                    onChanged: (val) => setState(() => _customRange = val),
-                    style: const TextStyle(fontSize: 13),
-                  ),
-                ],
-                const SizedBox(height: 18),
-
-                if (_calculatedPages == 0)
-                  Text(
-                    _rangeOption == 'even'
-                        ? AppMessages.noEvenPages
-                        : _rangeOption == 'odd'
-                        ? AppMessages.noOddPages
-                        : AppMessages.invalidPages,
-                    style: const TextStyle(color: AppTheme.danger),
-                  ),
-
-                // Copies (paper size is set once for the whole order)
-                Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _sectionLabel('Copies'),
-                          const SizedBox(height: 8),
-                          _copiesCounter(),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    const Spacer(),
-                  ],
-                ),
-                const SizedBox(height: 18),
-
-                // Orientation
-                _sectionLabel('Orientation'),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _miniChoice(
-                        label: 'Portrait',
-                        selected: _orientation == 'portrait',
-                        onTap: () => setState(() => _orientation = 'portrait'),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: _miniChoice(
-                        label: 'Landscape',
-                        selected: _orientation == 'landscape',
-                        onTap: () => setState(() => _orientation = 'landscape'),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 18),
-
-                // Sides
-                _sectionLabel('Print Sides'),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _miniChoice(
-                        label: '1-Sided',
-                        selected: _sides == 'one-sided',
-                        onTap: () => setState(() => _sides = 'one-sided'),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: _miniChoice(
-                        label: '2-Sided',
-                        selected: _sides != 'one-sided',
-                        onTap: () =>
-                            setState(() => _sides = 'two-sided-long-edge'),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
+          const SizedBox(height: 18),
+          if (widget.initialConfig.document.pages > 1) ...[
+            ..._buildPageChoice(),
+            gap,
+          ],
+          OrientationChoice(
+            orientation: _orientation,
+            onChanged: (v) => setState(() => _orientation = v),
+          ),
+          gap,
+          SidesChoice(
+            sides: _sides,
+            onChanged: (v) => setState(() => _sides = v),
           ),
         ],
       ),
     );
   }
 
-  Widget _sectionLabel(String label) {
-    return Text(
-      label,
-      style: const TextStyle(
-        fontSize: 12,
-        fontWeight: FontWeight.w500,
-        color: AppTheme.textSecondary,
-      ),
-    );
+  Future<void> _choosePages() async {
+    final picked = await pickPages(context, _currentConfig);
+    if (picked == null || !mounted) return;
+    setState(() {
+      final all = picked.length == widget.initialConfig.document.pages;
+      _rangeOption = all ? 'all' : 'custom';
+      _customRange = all ? '' : pageRangeText(picked);
+      _rangeController.text = _customRange;
+    });
   }
 
-  Widget _buildRangeSelector() {
-    const options = [
-      {'key': 'all', 'label': 'All'},
-      {'key': 'odd', 'label': 'Odd'},
-      {'key': 'even', 'label': 'Even'},
-      {'key': 'custom', 'label': 'Custom'},
-    ];
-
-    return Container(
-      height: 42,
-      decoration: BoxDecoration(
-        color: AppTheme.surfaceSubtle,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: AppTheme.border),
-      ),
-      padding: const EdgeInsets.all(3),
-      child: Row(
-        children: options.map((opt) {
-          final isSelected = _rangeOption == opt['key'];
-          return Expanded(
-            child: Pressable(
-              label: '${opt['label']} pages',
-              selected: isSelected,
-              radius: 5,
-              onTap: () => setState(() => _rangeOption = opt['key']!),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 120),
-                decoration: BoxDecoration(
-                  color: isSelected
-                      ? AppTheme.surfaceWhite
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(5),
-                  border: Border.all(
-                    color: isSelected ? AppTheme.border : Colors.transparent,
-                  ),
-                ),
-                alignment: Alignment.center,
-                child: Text(
-                  opt['label']!,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
-                    color: isSelected
-                        ? AppTheme.textPrimary
-                        : AppTheme.textSecondary,
-                  ),
-                ),
-              ),
-            ),
-          );
-        }).toList(),
-      ),
-    );
-  }
-
-  Widget _copiesCounter() {
-    return Container(
-      height: 42,
-      decoration: BoxDecoration(
-        color: AppTheme.surfaceSubtle,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: AppTheme.border),
-      ),
-      child: Row(
-        children: [
-          Pressable(
-            label: 'Fewer copies',
-            radius: 8,
-            onTap: _copies > 1 ? () => setState(() => _copies--) : null,
-            child: SizedBox(
-              width: 44,
-              child: Icon(
-                Icons.remove_rounded,
-                size: 15,
-                color: _copies > 1
-                    ? AppTheme.textSecondary
-                    : AppTheme.textMuted,
-              ),
-            ),
-          ),
+  List<Widget> _buildPageChoice() => [
+    Row(
+      children: [
+        const Expanded(child: SettingTitle('Pages')),
+        TextButton.icon(
+          onPressed: _choosePages,
+          icon: const Icon(Icons.grid_view_rounded, size: 17),
+          label: const Text('Choose pages'),
+        ),
+      ],
+    ),
+    const SizedBox(height: 6),
+    Row(
+      children: [
+        for (final (index, option) in const [
+          ('all', 'All'),
+          ('odd', 'Odd'),
+          ('even', 'Even'),
+          ('custom', 'Custom'),
+        ].indexed) ...[
+          if (index > 0) const SizedBox(width: 8),
           Expanded(
-            child: Text(
-              '$_copies',
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                color: AppTheme.textPrimary,
-              ),
-            ),
-          ),
-          Pressable(
-            label: 'More copies',
-            radius: 8,
-            onTap: _copies < 100 ? () => setState(() => _copies++) : null,
-            child: SizedBox(
-              width: 44,
-              child: Icon(
-                Icons.add_rounded,
-                size: 15,
-                color: _copies < 100
-                    ? AppTheme.textSecondary
-                    : AppTheme.textMuted,
-              ),
+            child: ChoiceTile(
+              label: option.$2,
+              selected: _rangeOption == option.$1,
+              onTap: () => setState(() => _rangeOption = option.$1),
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _miniChoice({
-    required String label,
-    required bool selected,
-    required VoidCallback onTap,
-  }) {
-    return Pressable(
-      label: label,
-      selected: selected,
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 120),
-        height: 42,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: selected ? AppTheme.primarySurface : AppTheme.surfaceSubtle,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(
-            color: selected ? AppTheme.primary : AppTheme.border,
-            width: selected ? 1.5 : 1,
+      ],
+    ),
+    if (_rangeOption == 'custom') ...[
+      const SizedBox(height: 10),
+      TextField(
+        controller: _rangeController,
+        maxLength: 2048,
+        decoration: InputDecoration(
+          hintText: 'e.g. 1-3, 5, 7-${widget.initialConfig.document.pages}',
+          counterText: '',
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 14,
+            vertical: 14,
           ),
+          border: _rangeBorder(AppTheme.border),
+          enabledBorder: _rangeBorder(AppTheme.border),
+          focusedBorder: _rangeBorder(AppTheme.primary, 1.75),
+          filled: true,
+          fillColor: AppTheme.surfaceWhite,
         ),
+        onChanged: (val) => setState(() => _customRange = val),
+        style: const TextStyle(fontSize: 14),
+      ),
+    ],
+    if (_calculatedPages == 0)
+      Padding(
+        padding: const EdgeInsets.only(top: 8),
         child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-            color: selected ? AppTheme.primary : AppTheme.textSecondary,
-          ),
+          _rangeOption == 'even'
+              ? AppMessages.noEvenPages
+              : _rangeOption == 'odd'
+              ? AppMessages.noOddPages
+              : AppMessages.invalidPages,
+          style: const TextStyle(fontSize: 13, color: AppTheme.danger),
         ),
       ),
-    );
-  }
+  ];
+
+  OutlineInputBorder _rangeBorder(Color color, [double width = 1]) =>
+      OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: BorderSide(color: color, width: width),
+      );
 
   Widget _buildBottomBar() => PrintActionBar(
     details:

@@ -130,6 +130,50 @@ class ApiService {
     };
   }
 
+  /// Sends a customer request, replacing a session the server no longer accepts.
+  ///
+  /// Browsers hold credentials in cookies this app cannot read, so a session can end
+  /// (expiry, sign-out in another tab, cleared cookies) while still looking valid here.
+  /// A 401 is raised before any work is done, so the request is safe to repeat.
+  /// [guestAllowed] lets it continue as a guest once an account's sign-in has ended.
+  Future<http.Response> _send(
+    Future<http.Response> Function(Map<String, String> headers) request, {
+    bool guestAllowed = false,
+  }) async {
+    final auth = CustomerAuthService();
+    for (var attempt = 1; ; attempt++) {
+      final headers = await _headers();
+      final account = auth.validCachedAccessToken;
+      final guest = readSessionValue(_sessionKey);
+      final response = await request(headers);
+      if (response.statusCode != 401 || attempt == 3) return response;
+
+      final code = _errorCode(response);
+      if (code != 'SESSION_EXPIRED' && auth.isLoggedIn) {
+        if (await auth.renewAccess(account)) continue;
+        if (auth.isLoggedIn || !guestAllowed) return response;
+        continue;
+      }
+      // Only these codes mean the guest session itself ended. Dropping a live one
+      // would strand the files uploaded under it.
+      if (code != 'SESSION_EXPIRED' && code != 'SESSION_REVOKED') {
+        return response;
+      }
+      if (readSessionValue(_sessionKey) == guest) {
+        await clearSessionValue(_sessionKey);
+      }
+    }
+  }
+
+  static String? _errorCode(http.Response response) {
+    try {
+      final data = jsonDecode(response.body);
+      return data is Map && data['error'] is String ? data['error'] : null;
+    } on FormatException {
+      return null;
+    }
+  }
+
   Future<void> endSession() async {
     DocumentBytesCache.clear();
     try {
@@ -172,22 +216,20 @@ class ApiService {
     }
   }
 
-  /// Synchronous headers for authenticated Image.network document previews on native clients.
-  Map<String, String> cachedPreviewHeaders() {
-    String? session;
-    final saved = readSessionValue(_sessionKey);
-    if (saved != null) {
-      try {
-        session =
-            (jsonDecode(saved) as Map<String, dynamic>)['token'] as String?;
-      } catch (_) {}
-    }
-    final access = CustomerAuthService().validCachedAccessToken;
-    final bearer = access ?? session;
-    final headers = <String, String>{};
-    if (bearer != null) headers['Authorization'] = 'Bearer $bearer';
-    if (session != null) headers['X-Customer-Session'] = session;
-    return headers;
+  /// One page of an uploaded document as an image.
+  Future<Uint8List> fetchPagePreview(String id, int page, int dpi) async {
+    final response = await _send(
+      (headers) => http
+          .get(
+            Uri.parse(
+              '$_baseUrl/api/documents/${Uri.encodeComponent(id)}/preview?page=$page&dpi=$dpi',
+            ),
+            headers: headers,
+          )
+          .timeout(const Duration(seconds: 30)),
+    );
+    if (response.statusCode != 200) _decode(response);
+    return response.bodyBytes;
   }
 
   Future<bool> checkHealth() async {
@@ -225,9 +267,10 @@ class ApiService {
 
   Future<List<Printer>> getOrderPrinters(String orderId) async {
     final uri = Uri.parse('$_baseUrl/api/orders/$orderId/printers');
-    final response = await http
-        .get(uri, headers: await _headers())
-        .timeout(const Duration(seconds: 8));
+    final response = await _send(
+      (headers) =>
+          http.get(uri, headers: headers).timeout(const Duration(seconds: 8)),
+    );
     return (_decode(response) as List).map((j) => Printer.fromJson(j)).toList();
   }
 
@@ -240,12 +283,15 @@ class ApiService {
   );
 
   Future<bool> canReuseUpload(String id) async {
-    final response = await http
-        .get(
-          Uri.parse('$_baseUrl/api/documents/${Uri.encodeComponent(id)}'),
-          headers: await _headers(),
-        )
-        .timeout(const Duration(seconds: 10));
+    final response = await _send(
+      guestAllowed: true,
+      (headers) => http
+          .get(
+            Uri.parse('$_baseUrl/api/documents/${Uri.encodeComponent(id)}'),
+            headers: headers,
+          )
+          .timeout(const Duration(seconds: 10)),
+    );
     if (response.statusCode == 404 || response.statusCode == 410) return false;
     return _decode(response)['status'] == 'ACTIVE';
   }
@@ -268,29 +314,32 @@ class ApiService {
     required List<int> bytes,
     required String filename,
   }) async {
-    final request = http.MultipartRequest(
-      'POST',
-      Uri.parse('$_baseUrl/api/documents/upload'),
-    );
-    // Refreshes an elapsed sign-in. The multipart request sets its own content type.
-    request.headers.addAll((await _headers())..remove('Content-Type'));
     final extension = filename.split('.').last.toLowerCase();
     final mime = extension == 'png'
         ? 'image/png'
         : ['jpg', 'jpeg'].contains(extension)
         ? 'image/jpeg'
         : 'application/pdf';
-    request.files.add(
-      http.MultipartFile.fromBytes(
-        'file',
-        bytes,
-        filename: filename,
-        contentType: MediaType.parse(mime),
-      ),
-    );
-    final response = await http.Response.fromStream(
-      await request.send().timeout(const Duration(minutes: 3)),
-    );
+    final response = await _send(guestAllowed: true, (headers) async {
+      // A multipart request is single-use, and sets its own content type.
+      final request =
+          http.MultipartRequest(
+              'POST',
+              Uri.parse('$_baseUrl/api/documents/upload'),
+            )
+            ..headers.addAll({...headers}..remove('Content-Type'))
+            ..files.add(
+              http.MultipartFile.fromBytes(
+                'file',
+                bytes,
+                filename: filename,
+                contentType: MediaType.parse(mime),
+              ),
+            );
+      return http.Response.fromStream(
+        await request.send().timeout(const Duration(minutes: 3)),
+      );
+    });
     return UploadedDocument.fromJson(_decode(response));
   }
 
@@ -336,15 +385,15 @@ class ApiService {
       'pending-order:$_baseUrl',
       jsonEncode({'key': key, 'payload': canonical}),
     );
-    final headers = await _headers();
-    headers['Idempotency-Key'] = key;
-    final response = await http
-        .post(
-          Uri.parse('$_baseUrl/api/orders'),
-          headers: headers,
-          body: canonical,
-        )
-        .timeout(const Duration(seconds: 60));
+    final response = await _send(
+      (headers) => http
+          .post(
+            Uri.parse('$_baseUrl/api/orders'),
+            headers: {...headers, 'Idempotency-Key': key},
+            body: canonical,
+          )
+          .timeout(const Duration(seconds: 60)),
+    );
     final createdOrder = PrintOrder.fromJson(_decode(response));
     return createdOrder;
   }
@@ -354,56 +403,64 @@ class ApiService {
         ? '?order_id=${Uri.encodeComponent(orderId.trim())}'
         : '';
     final uri = Uri.parse('$_baseUrl/api/orders/active$query');
-    final response = await http
-        .get(uri, headers: await _headers())
-        .timeout(const Duration(seconds: 8));
+    final response = await _send(
+      (headers) =>
+          http.get(uri, headers: headers).timeout(const Duration(seconds: 8)),
+    );
     return Map<String, dynamic>.from(_decode(response));
   }
 
   Future<List<PrintOrder>> listOrders() async => (_decode(
-    await http
-        .get(Uri.parse('$_baseUrl/api/orders'), headers: await _headers())
-        .timeout(const Duration(seconds: 10)),
+    await _send(
+      (headers) => http
+          .get(Uri.parse('$_baseUrl/api/orders'), headers: headers)
+          .timeout(const Duration(seconds: 10)),
+    ),
   ) as List).map((j) => PrintOrder.fromJson(j)).toList();
   Future<void> restoreOrderDocument(String id, String documentId) async {
     _decode(
-      await http
-          .post(
-            Uri.parse('$_baseUrl/api/orders/$id/restore-document'),
-            headers: await _headers(),
-            body: jsonEncode({'documentId': documentId}),
-          )
-          .timeout(const Duration(seconds: 15)),
+      await _send(
+        (headers) => http
+            .post(
+              Uri.parse('$_baseUrl/api/orders/$id/restore-document'),
+              headers: headers,
+              body: jsonEncode({'documentId': documentId}),
+            )
+            .timeout(const Duration(seconds: 15)),
+      ),
     );
   }
 
   Future<PrintOrder> getOrder(String id) async => PrintOrder.fromJson(
     _decode(
-      await http
-          .get(Uri.parse('$_baseUrl/api/orders/$id'), headers: await _headers())
-          .timeout(const Duration(seconds: 10)),
+      await _send(
+        (headers) => http
+            .get(Uri.parse('$_baseUrl/api/orders/$id'), headers: headers)
+            .timeout(const Duration(seconds: 10)),
+      ),
     ),
   );
   Future<OrderOtp> getOrderOtp(String id) async => OrderOtp.fromJson(
     _decode(
-      await http
-          .get(
-            Uri.parse('$_baseUrl/api/orders/$id/otp'),
-            headers: await _headers(),
-          )
-          .timeout(const Duration(seconds: 10)),
+      await _send(
+        (headers) => http
+            .get(Uri.parse('$_baseUrl/api/orders/$id/otp'), headers: headers)
+            .timeout(const Duration(seconds: 10)),
+      ),
     ),
   );
 
   Future<Map<String, dynamic>> cancelOrder(String id, {String? reason}) async {
     final payload = {'reason': reason ?? 'Customer cancelled order'};
-    final response = await http
-        .post(
-          Uri.parse('$_baseUrl/api/orders/$id/cancel'),
-          headers: await _headers(),
-          body: jsonEncode(payload),
-        )
-        .timeout(const Duration(seconds: 15));
+    final response = await _send(
+      (headers) => http
+          .post(
+            Uri.parse('$_baseUrl/api/orders/$id/cancel'),
+            headers: headers,
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 15)),
+    );
     return Map<String, dynamic>.from(_decode(response));
   }
 
@@ -412,12 +469,14 @@ class ApiService {
   Future<Map<String, dynamic>> paymentCapabilities() async =>
       Map<String, dynamic>.from(
         _decode(
-          await http
-              .get(
-                Uri.parse('$_baseUrl/api/payments/capabilities'),
-                headers: await _headers(),
-              )
-              .timeout(const Duration(seconds: 10)),
+          await _send(
+            (headers) => http
+                .get(
+                  Uri.parse('$_baseUrl/api/payments/capabilities'),
+                  headers: headers,
+                )
+                .timeout(const Duration(seconds: 10)),
+          ),
         ),
       );
 
@@ -455,24 +514,28 @@ class ApiService {
     required String cupsPrinterName,
   }) async {
     _decode(
-      await http
-          .post(
-            Uri.parse('$_baseUrl/api/orders/$orderId/printer'),
-            headers: await _headers(),
-            body: jsonEncode({'cups_printer_name': cupsPrinterName}),
-          )
-          .timeout(const Duration(seconds: 15)),
+      await _send(
+        (headers) => http
+            .post(
+              Uri.parse('$_baseUrl/api/orders/$orderId/printer'),
+              headers: headers,
+              body: jsonEncode({'cups_printer_name': cupsPrinterName}),
+            )
+            .timeout(const Duration(seconds: 15)),
+      ),
     );
   }
 
   Future<dynamic> _post(String path, Map<String, dynamic> data) async =>
       _decode(
-        await http
-            .post(
-              Uri.parse('$_baseUrl$path'),
-              headers: await _headers(),
-              body: jsonEncode(data),
-            )
-            .timeout(const Duration(seconds: 35)),
+        await _send(
+          (headers) => http
+              .post(
+                Uri.parse('$_baseUrl$path'),
+                headers: headers,
+                body: jsonEncode(data),
+              )
+              .timeout(const Duration(seconds: 35)),
+        ),
       );
 }

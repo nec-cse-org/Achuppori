@@ -302,5 +302,5 @@ def test_shared_document_code_matches_the_server():
 
     def functions(path):
         return {node.name: ast.dump(node) for node in ast.parse(path.read_text(encoding="utf-8")).body
-                if isinstance(node, ast.FunctionDef) and node.name != "restrict"}
+                if isinstance(node, ast.FunctionDef) and node.name not in ("restrict", "main")}
     assert functions(server) == functions(root / "print-agent/app/services/document_inspector.py")

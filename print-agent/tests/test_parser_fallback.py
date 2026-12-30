@@ -117,3 +117,56 @@ else:
     command[command.index('/document_inspector.py') - 1] = str(probe)
     completed = subprocess.run(command, capture_output=True, text=True, timeout=30)
     assert completed.returncode == 0, completed.stderr
+
+
+@pytest.mark.parametrize('flags,isolated', [([], False), (['--filesystem-isolated'], True)])
+def test_worker_obeys_the_launcher_isolation_flag(monkeypatch, tmp_path, flags, isolated):
+    from pypdf import PdfWriter
+    from app.services import document_inspector as inspector
+    writer = PdfWriter()
+    writer.add_blank_page(width=595, height=842)
+    writer.write(tmp_path / 'input.pdf')
+    manifest = tmp_path / 'request.json'
+    manifest.write_text(json.dumps({'operation': 'prepare', 'path': str(tmp_path / 'input.pdf'),
+                                    'output': str(tmp_path / 'output.pdf'), 'settings': {}}))
+    restrict = Mock()
+    monkeypatch.setattr(inspector, 'restrict', restrict)
+    assert inspector.main([str(manifest), *flags]) == 0
+    restrict.assert_called_once_with(tmp_path.resolve(), filesystem_isolated=isolated)
+    assert json.loads((tmp_path / 'result.json').read_text()) == {'pages': 1}
+
+
+@pytest.mark.parametrize('failing,diagnostic', [('restrict', 'SANDBOX_UNAVAILABLE'),
+                                                ('process', 'DOCUMENT_INVALID')])
+def test_worker_reports_which_stage_failed(monkeypatch, tmp_path, failing, diagnostic):
+    from app.services import document_inspector as inspector
+    monkeypatch.setattr(inspector, 'restrict', Mock())
+    monkeypatch.setattr(inspector, failing, Mock(side_effect=RuntimeError))
+    manifest = tmp_path / 'request.json'
+    manifest.write_text('{}')
+    assert inspector.main([str(manifest)]) == 1
+    assert json.loads((tmp_path / 'result.json').read_text()) == {'error': diagnostic}
+
+
+# Ordinary Linux machines have Landlock even inside Bubblewrap, which hid a fault that
+# stopped the station. This answers the three Landlock calls as the station's kernel does.
+WITHOUT_LANDLOCK = """
+import ctypes, os, sys
+lib = ctypes.CDLL('libseccomp.so.2')
+lib.seccomp_init.restype = ctypes.c_void_p
+lib.seccomp_rule_add.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int, ctypes.c_uint]
+lib.seccomp_load.argtypes = [ctypes.c_void_p]
+context = lib.seccomp_init(0x7fff0000)
+for number in (444, 445, 446):
+    assert lib.seccomp_rule_add(context, 0x50000 | 38, number, 0) == 0
+assert lib.seccomp_load(context) == 0
+os.execv(sys.executable, [sys.executable, '-m', 'app.services.parser_selftest'])
+"""
+
+
+@pytest.mark.skipif(sys.platform != 'linux', reason='Linux namespace integration')
+def test_startup_check_passes_on_a_kernel_without_landlock():
+    completed = subprocess.run([sys.executable, '-c', WITHOUT_LANDLOCK], text=True, capture_output=True,
+                               cwd=Path(sandbox.__file__).resolve().parents[2], timeout=60)
+    assert completed.returncode == 0, completed.stderr
+    assert 'Bubblewrap' in completed.stdout

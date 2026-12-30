@@ -302,13 +302,28 @@ def process(request):
     raise ValueError('Unknown operation')
 
 
-if __name__ == '__main__':
+def main(arguments):
+    """Parse one request. The launcher passes --filesystem-isolated when Bubblewrap confines
+    this process, because stations whose kernel lacks Landlock cannot restrict themselves."""
     from pathlib import Path
-    manifest = Path(sys.argv[1]).resolve()
+    manifest = Path(arguments[0]).resolve()
+    stage = 'sandbox'
     try:
         request = json.loads(manifest.read_text())
-        restrict(manifest.parent)
+        restrict(manifest.parent, filesystem_isolated=arguments[1:] == ['--filesystem-isolated'])
+        stage = 'document'
         result = process(request)
         (manifest.parent / 'result.json').write_text(json.dumps({'pages': result}))
-    except Exception:
-        sys.exit(1)
+        return 0
+    except Exception as exc:
+        error = ('SANDBOX_UNAVAILABLE' if stage == 'sandbox' else
+                 'DEPENDENCY_MISSING' if isinstance(exc, ImportError) else 'DOCUMENT_INVALID')
+        try:
+            (manifest.parent / 'result.json').write_text(json.dumps({'error': error}))
+        except OSError:
+            pass
+        return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

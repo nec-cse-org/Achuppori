@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'page_images.dart';
+
 class DocumentBytesCache {
   static final Map<String, Uint8List> _cache = {};
 
@@ -13,7 +15,13 @@ class DocumentBytesCache {
 
   static bool has(String docId) => _cache.containsKey(docId);
 
-  static void remove(String docId) => _cache.remove(docId);
+  static void remove(String docId) {
+    _cache.remove(docId);
+    PageImages.forget(docId);
+  }
 
-  static void clear() => _cache.clear();
+  static void clear() {
+    _cache.clear();
+    PageImages.forget(null);
+  }
 }

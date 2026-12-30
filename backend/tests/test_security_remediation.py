@@ -8,6 +8,8 @@ from tests.conftest import create_sample_pdf
 
 
 def test_forged_guest_is_rejected(client):
+    from tests.conftest import sign_out
+    sign_out(client)
     response = client.get('/api/orders', headers={'X-Customer-Session': 'sess_' + 'a' * 32})
     assert response.status_code == 401
 

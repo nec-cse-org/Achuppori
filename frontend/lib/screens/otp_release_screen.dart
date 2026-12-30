@@ -4,7 +4,6 @@ import '../widgets/user_action.dart';
 
 import 'dart:async';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:flutter/services.dart';
@@ -300,10 +299,7 @@ class _OtpReleaseScreenState extends State<OtpReleaseScreen> {
   Future<void> _restoreDocument() async {
     setState(() => _isRestoring = true);
     try {
-      final files = await FilePicker.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: printFileExtensions,
-      );
+      final files = await pickPrintFiles();
       if (files.isEmpty || !mounted) return;
       final picked = files.first;
       final prepared = await preparePrintFile(

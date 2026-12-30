@@ -117,8 +117,8 @@ class ApiError implements Exception {
   }
 
   factory ApiError.fromCode(String? code) => ApiError(switch (code) {
-    'SESSION_EXPIRED' ||
-    'UNAUTHENTICATED' => 'Session expired. Refresh to continue.',
+    'SESSION_EXPIRED' => 'Your session has expired. Sign in again.',
+    'UNAUTHENTICATED' => 'Sign in to continue.',
     'RATE_LIMITED' => 'Too many attempts. Try again shortly.',
     'NOT_FOUND' => 'This item is no longer available.',
     'STATION_UNAVAILABLE' =>

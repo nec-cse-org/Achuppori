@@ -1,6 +1,8 @@
 (function() {
     const assetRoot = new URL('./', document.currentScript.src);
-    const active = new Map();
+    // Parsed documents stay open while their pages are being looked at.
+    const open = new Map();
+    const maxOpen = 3;
     let library;
     let attempts = 0;
 
@@ -20,77 +22,58 @@
         return library;
     }
 
-    function findElementInDomOrShadow(id) {
-        var el = document.getElementById(id);
-        if (el) return el;
-        function search(root) {
-            if (!root) return null;
-            if (root.shadowRoot) {
-                var found = root.shadowRoot.getElementById(id);
-                if (found) return found;
-                var deeper = search(root.shadowRoot);
-                if (deeper) return deeper;
-            }
-            var children = root.children || [];
-            for (var i = 0; i < children.length; i++) {
-                var res = search(children[i]);
-                if (res) return res;
-            }
-            return null;
-        }
-        return search(document.body);
+    function release(key) {
+        const entry = open.get(key);
+        open.delete(key);
+        entry?.task.then(task => task.destroy()).catch(() => {});
     }
 
-    window.cancelPdfPreview = function(id) {
-        const previous = active.get(id);
-        active.delete(id);
-        previous?.render?.cancel();
-        const canvas = findElementInDomOrShadow(id);
-        if (canvas) canvas.width = 0;
+    function openDocument(key, bytes) {
+        let entry = open.get(key);
+        open.delete(key);
+        if (!entry) {
+            const task = loadLibrary().then(pdfjs => pdfjs.getDocument({
+                // pdf.js takes ownership of the buffer, and the app still needs its copy.
+                data: bytes.slice(), isEvalSupported: false, enableScripting: false,
+                disableRange: true, disableStream: true
+            }));
+            entry = {task, users: 0, pdf: task.then(t => t.promise)};
+            entry.pdf.catch(() => { if (open.get(key) === entry) release(key); });
+        }
+        open.set(key, entry);
+        for (const [other, value] of open) {
+            if (open.size <= maxOpen) break;
+            if (other !== key && !value.users) release(other);
+        }
+        return entry;
+    }
+
+    window.achupporiReleasePdf = function(key) {
+        if (key) release(key);
+        else [...open.keys()].forEach(release);
     };
 
-    window.renderPdfToCanvas = async function(id, data, number, landscape) {
-        window.cancelPdfPreview(id);
-        const request = {};
-        active.set(id, request);
-        const current = () => active.get(id) === request;
+    // Resolves to PNG bytes, or null when the page cannot be drawn.
+    window.achupporiRenderPdfPage = async function(key, bytes, number, longestSide) {
+        const entry = openDocument(key, bytes);
+        entry.users++;
+        const canvas = document.createElement('canvas');
         try {
-            const pdfjs = await loadLibrary();
-            if (!current()) return false;
-            const raw = atob(data);
-            const bytes = new Uint8Array(raw.length);
-            for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-            request.document = pdfjs.getDocument({
-                data: bytes, isEvalSupported: false, enableScripting: false,
-                disableRange: true, disableStream: true
-            });
-            const pdf = await request.document.promise;
-            if (!current()) return false;
+            const pdf = await entry.pdf;
             const page = await pdf.getPage(number);
-            let canvas = findElementInDomOrShadow(id);
-            for (let i = 0; current() && !canvas && i < 50; i++) {
-                await new Promise(resolve => setTimeout(resolve, 50));
-                canvas = findElementInDomOrShadow(id);
-            }
-            if (!current() || !canvas) return false;
             const {width, height} = page.getViewport({scale: 1});
-            const pixels = width * height;
-            if (!Number.isFinite(pixels) || pixels <= 0) return false;
-            const scale = Math.min(1.5, 8192 / width, 8192 / height, Math.sqrt(16000000 / pixels));
-            const rotate = typeof landscape === 'boolean' && width !== height && (width > height) !== landscape;
-            const rotation = (page.rotate + (rotate ? 90 : 0)) % 360;
-            const viewport = page.getViewport({scale, rotation});
-            canvas.width = Math.max(1, Math.floor(viewport.width));
-            canvas.height = Math.max(1, Math.floor(viewport.height));
-            Object.assign(canvas.style, {width: '100%', height: 'auto', maxHeight: '100%', objectFit: 'contain'});
-            request.render = page.render({canvasContext: canvas.getContext('2d'), viewport});
-            await request.render.promise;
-            return current();
+            if (!(width > 0 && height > 0) || !Number.isFinite(width * height)) return null;
+            const viewport = page.getViewport({scale: longestSide / Math.max(width, height)});
+            canvas.width = Math.max(1, Math.round(viewport.width));
+            canvas.height = Math.max(1, Math.round(viewport.height));
+            await page.render({canvasContext: canvas.getContext('2d'), viewport}).promise;
+            const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+            return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
         } catch {
-            return false;
+            return null;
         } finally {
-            if (current()) active.delete(id);
-            await request.document?.destroy().catch(() => {});
+            entry.users--;
+            canvas.width = 0;
         }
     };
 })();

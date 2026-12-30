@@ -2,6 +2,7 @@ import '../widgets/payment_notice.dart';
 import '../config/order_limits.dart';
 import '../widgets/checkout_motion.dart';
 import '../widgets/app_scaffold.dart';
+import '../widgets/document_preview_dialog.dart';
 import '../widgets/real_document_preview.dart';
 import 'document_editor_screen.dart';
 import '../widgets/help_action.dart';
@@ -533,45 +534,6 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
     if (updated != null && mounted) setState(() => _configs[index] = updated);
   }
 
-  void _preview(DocumentPrintConfig config) {
-    showDialog<void>(
-      context: context,
-      builder: (context) => Dialog(
-        insetPadding: const EdgeInsets.all(16),
-        child: SizedBox(
-          width: 780,
-          height: MediaQuery.sizeOf(context).height * 0.85,
-          child: Column(
-            children: [
-              ListTile(
-                title: Text(
-                  config.document.filename,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                trailing: IconButton(
-                  tooltip: 'Close preview',
-                  icon: const Icon(Icons.close),
-                  onPressed: () => Navigator.pop(context),
-                ),
-              ),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: RealDocumentPreview(
-                    document: config.document,
-                    selectedPages: config.previewPages,
-                    isLandscape: config.orientation == 'landscape',
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
   Widget _buildDocumentItemsList() {
     return Container(
       decoration: BoxDecoration(
@@ -634,14 +596,10 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               SizedBox(
-                width: 56,
-                height: 76,
+                width: 72,
+                height: 94,
                 child: IgnorePointer(
-                  child: RealDocumentPreview(
-                    document: c.document,
-                    isLandscape: c.orientation == 'landscape',
-                    isThumbnail: true,
-                  ),
+                  child: RealDocumentPreview.of(c, isThumbnail: true),
                 ),
               ),
               const SizedBox(width: 12),
@@ -699,7 +657,7 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
               ),
               IconButton(
                 tooltip: 'Preview file',
-                onPressed: () => _preview(c),
+                onPressed: () => showDocumentPreview(context, c),
                 icon: const Icon(Icons.open_in_full, size: 19),
               ),
               IconButton(
