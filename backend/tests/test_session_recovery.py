@@ -70,3 +70,40 @@ def test_browser_with_a_lost_guest_cookie_can_start_again(client):
     client.base_url = "https://testserver"
     assert client.post("/api/sessions", headers=ORIGIN).json()["token"] == GUEST
     assert upload(client, marker).status_code == 201
+
+
+def start(client, saved):
+    """What an app holding a session from before cookies sends."""
+    client.base_url = "https://testserver"
+    return client.post("/api/sessions?migrate=true", headers={**ORIGIN, "X-Customer-Session": saved})
+
+
+@pytest.mark.parametrize("how", ["deleted", "expired", "revoked", "malformed"])
+def test_a_dead_saved_session_is_replaced_when_starting_one(client, db_session, how):
+    old = client.headers["X-Customer-Session"]
+    guest = {"Authorization": "Bearer " + old, "X-Customer-Session": old}
+    document = upload(client, guest).json()["documentId"]
+    sign_out(client)
+    client.headers.pop("X-Customer-Session")
+    if how == "malformed":
+        old = "undefined"
+    else:
+        end_guest(db_session, old, how)
+    response = start(client, old)
+    assert response.status_code == 201, response.text
+    assert client.cookies["achuppori_guest"] not in (old, "")
+    marker = {**ORIGIN, "Authorization": "Bearer " + GUEST, "X-Customer-Session": GUEST}
+    assert upload(client, marker).status_code == 201
+    # The new session never inherits what the ended one owned.
+    assert client.get(f"/api/documents/{document}", headers=marker).status_code == 404
+
+
+def test_a_live_saved_session_keeps_its_files_when_moved_to_a_cookie(client):
+    old = client.headers["X-Customer-Session"]
+    document = upload(client, {"Authorization": "Bearer " + old, "X-Customer-Session": old}).json()["documentId"]
+    sign_out(client)
+    client.headers.pop("X-Customer-Session")
+    assert start(client, old).status_code == 201
+    assert client.cookies["achuppori_guest"] == old
+    marker = {**ORIGIN, "Authorization": "Bearer " + GUEST, "X-Customer-Session": GUEST}
+    assert client.get(f"/api/documents/{document}", headers=marker).status_code == 200

@@ -78,38 +78,59 @@ class ApiService {
     return decoded.map((e) => Map<String, dynamic>.from(e as Map)).toList();
   }
 
-  Future<String> _token() async {
-    final saved = readSessionValue(_sessionKey);
-    if (saved != null) {
-      final value = jsonDecode(saved);
-      final expiry = DateTime.tryParse(value['expiresAt'] as String? ?? '');
-      if (expiry != null && expiry.isBefore(DateTime.now())) {
-        await clearSessionValue(_sessionKey);
-      } else if (kIsWeb && value['token'] != 'sess_browser_cookie_reference') {
-        final response = await http.post(
-          Uri.parse('$_baseUrl/api/sessions?migrate=true'),
-          headers: {'X-Customer-Session': value['token'] as String},
-        );
-        final migrated = _decode(response);
-        await writeSessionValue(_sessionKey, jsonEncode(migrated));
-        return migrated['token'] as String;
-      } else {
-        return value['token'];
-      }
-    }
-    _pendingSession ??= () async {
-      final response = await http
-          .post(Uri.parse('$_baseUrl/api/sessions'))
-          .timeout(const Duration(seconds: 10));
-      final data = _decode(response);
-      await writeSessionValue(_sessionKey, jsonEncode(data));
-      return data['token'] as String;
-    }();
+  /// Set in tests to exercise the browser's move from saved tokens to cookies.
+  @visibleForTesting
+  static bool usesCookies = kIsWeb;
+
+  /// The saved guest token, or null when there is none that can still be used.
+  String? _savedToken() {
     try {
-      return await _pendingSession!;
-    } finally {
-      _pendingSession = null;
+      final value = jsonDecode(readSessionValue(_sessionKey) ?? 'null');
+      if (value is! Map) return null;
+      final token = value['token'];
+      if (token is! String || token.isEmpty) return null;
+      final expiry = DateTime.tryParse('${value['expiresAt']}');
+      final ended = expiry != null && expiry.isBefore(DateTime.now());
+      return ended ? null : token;
+    } on FormatException {
+      return null;
     }
+  }
+
+  Future<String> _token() async {
+    final saved = _savedToken();
+    final needsCookie =
+        usesCookies &&
+        saved != null &&
+        saved != 'sess_browser_cookie_reference';
+    if (saved != null && !needsCookie) return saved;
+    final pending = _pendingSession ??= _startSession(saved);
+    try {
+      return await pending;
+    } finally {
+      if (identical(_pendingSession, pending)) _pendingSession = null;
+    }
+  }
+
+  /// Starts a guest session, or moves the [saved] one from an older version into a
+  /// cookie. A saved session the server refuses is replaced; one it could not check,
+  /// such as while offline, is kept because it may own files and orders.
+  Future<String> _startSession(String? saved) async {
+    Future<http.Response> request(
+      String query, [
+      Map<String, String>? headers,
+    ]) => http
+        .post(Uri.parse('$_baseUrl/api/sessions$query'), headers: headers)
+        .timeout(const Duration(seconds: 10));
+    var response = saved == null
+        ? await request('')
+        : await request('?migrate=true', {'X-Customer-Session': saved});
+    if (saved != null && const {401, 422}.contains(response.statusCode)) {
+      response = await request('');
+    }
+    final data = _decode(response);
+    await writeSessionValue(_sessionKey, jsonEncode(data));
+    return data['token'] as String;
   }
 
   Future<Map<String, String>> _headers() async {

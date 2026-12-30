@@ -6,6 +6,7 @@ from app.db.session import get_db
 from app.api.customer_access import identity
 from app.config.security import hash_token
 from app.db.models.revoked_session import RevokedSession
+from app.utils.errors import AppException
 
 router = APIRouter(prefix="/api/sessions", tags=["Customer Sessions"])
 
@@ -16,10 +17,16 @@ def start_session(request: Request, response: Response, db: Session = Depends(ge
     from app.utils.rate_limit import auth_limiter
     auth_limiter.check(('guest-issue', request.client.host if request.client else 'unknown'), 3000, 300, db=db)
     existing = request.headers.get('x-customer-session', '') if request.query_params.get('migrate') == 'true' else ''
+    token = ""
     if existing:
-        token, _ = identity(request, db)
-    else:
-        token = f"sess_{uuid.uuid4().hex}"
+        try:
+            token, _ = identity(request, db)
+        except AppException as error:
+            if error.status_code not in (401, 422):
+                raise
+            # The saved session has ended or is unreadable. This request asks for a session,
+            # so start a new one. It inherits nothing from the old one.
+    token = token or f"sess_{uuid.uuid4().hex}"
     expires = datetime.now(timezone.utc) + timedelta(days=30)
     record = db.get(GuestSession, hash_token(token))
     if record:

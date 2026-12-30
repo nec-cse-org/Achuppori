@@ -2,6 +2,13 @@
 {{flutter_build_config}}
 
 (async () => {
+  // Sessions and sign-in belong to one address. The server refuses them from its www twin.
+  const official = new URL(document.querySelector('link[rel="canonical"]')?.href || window.location.href);
+  if (window.location.hostname === 'www.' + official.hostname) {
+    window.location.replace(official.origin + window.location.pathname + window.location.search + window.location.hash);
+    return;
+  }
+
   const assetRoot = new URL('./', document.currentScript?.src || document.baseURI).href;
   // Packaged releases serve this script from base/flutter-assets-<content hash>/.
   const assetDirectory = (assetRoot.match(/\/(flutter-assets-[0-9a-f]{20})\/$/) || [])[1];

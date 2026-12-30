@@ -134,8 +134,33 @@ def problems_from_markers(attrs):
     return [_problem(key) for key in ORDER if key in keys]
 
 
+# A printer serves one connection at a time and can miss a check while it is busy or its
+# network drops briefly. It counts as offline only after this long without an answer.
+OFFLINE_AFTER_SECONDS = 30
+_last_answer = {}
+_answer_lock = threading.Lock()
+
+
 def printer_problems(attrs, force=False, *, check_connection=True):
-    """All problems for one printer's CUPS attributes, most urgent first."""
+    """All problems for one printer, most urgent first. A brief silence keeps the last answer."""
+    problems = _current_problems(attrs, force, check_connection)
+    uri = attrs.get("device-uri")
+    if not check_connection or not uri:
+        return problems
+    offline = any(p["key"] == "offline" and p["severity"] == ERROR for p in problems)
+    with _answer_lock:
+        if not offline:
+            if len(_last_answer) >= 128:
+                _last_answer.clear()
+            _last_answer[uri] = (time.monotonic(), problems)
+            return problems
+        answered, previous = _last_answer.get(uri, (None, None))
+        if answered is not None and time.monotonic() - answered < OFFLINE_AFTER_SECONDS:
+            return previous
+    return problems
+
+
+def _current_problems(attrs, force, check_connection):
     from app.services.printer_health import device_media_status, reachable
     # An unreachable device cannot confirm a cached jam or its recovery.
     if check_connection and reachable(attrs.get("device-uri"), force) is False:

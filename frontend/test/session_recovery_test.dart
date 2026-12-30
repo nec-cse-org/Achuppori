@@ -21,6 +21,8 @@ String _access(String id) {
   return '${part({})}.${part({'exp': exp, 'id': id})}.x';
 }
 
+const _cookie = 'sess_browser_cookie_reference';
+
 /// Fake server that accepts only the credentials it currently knows.
 class _Server {
   final Set<String> guests = {};
@@ -29,6 +31,8 @@ class _Server {
   int sessionsStarted = 0;
   int uploads = 0;
   int refreshes = 0;
+  int migrations = 0;
+  bool outage = false;
 
   http.Response _error(int status, String code) =>
       http.Response(jsonEncode({'error': code, 'message': code}), status);
@@ -36,6 +40,15 @@ class _Server {
   Future<http.Response> handle(http.Request request) async {
     final path = request.url.path;
     if (request.method == 'POST' && path.endsWith('/api/sessions')) {
+      if (outage) return _error(503, 'UNAVAILABLE');
+      if (request.url.queryParameters['migrate'] == 'true') {
+        migrations++;
+        if (!guests.contains(request.headers['X-Customer-Session'])) {
+          return _error(401, 'SESSION_EXPIRED');
+        }
+        guests.add(_cookie);
+        return http.Response(jsonEncode({'token': _cookie}), 201);
+      }
       final token = 'sess_synthetic_guest_000${++sessionsStarted}';
       guests.add(token);
       return http.Response(jsonEncode({'token': token}), 201);
@@ -219,6 +232,63 @@ void main() {
         ),
       ),
     );
+  });
+
+  group('A browser holding a session from an older version', () {
+    const old = 'sess_saved_by_an_older_version_1';
+    setUp(() async {
+      ApiService.usesCookies = true;
+      addTearDown(() => ApiService.usesCookies = false);
+      await writeSessionValue(guestKey, jsonEncode({'token': old}));
+    });
+
+    test('replaces it when the server no longer knows it', () async {
+      await server.run(() => Future.wait([upload(), upload()]));
+      expect(server.uploads, 2);
+      expect(server.migrations, 1);
+      expect(server.sessionsStarted, 1);
+      expect(readSessionValue(guestKey), isNot(contains(old)));
+    });
+
+    test('moves it to a cookie while it is still valid', () async {
+      server.guests.add(old);
+      await server.run(upload);
+      await server.run(upload);
+      expect((server.migrations, server.sessionsStarted), (1, 0));
+      expect(jsonDecode(readSessionValue(guestKey)!)['token'], _cookie);
+    });
+
+    test('keeps it when the server could not check it', () async {
+      server.outage = true;
+      await expectLater(server.run(upload), throwsA(isA<ApiError>()));
+      expect(readSessionValue(guestKey), contains(old));
+    });
+  });
+
+  for (final damaged in ['{broken', 'null', '[]', '{"token":null}', '""']) {
+    test('An unreadable saved session is replaced: $damaged', () async {
+      await writeSessionValue(guestKey, damaged);
+      await server.run(upload);
+      expect(server.uploads, 1);
+    });
+  }
+
+  test('A saved name without a sign-in is not shown as signed in', () async {
+    await writeSessionValue(
+      'student_auth_user_profile',
+      jsonEncode({
+        'id': 1,
+        'email': 'student@nec.edu.in',
+        'full_name': 'Student',
+        'role': 'USER',
+        'is_active': true,
+        'created_at': '2026-10-06T00:00:00Z',
+      }),
+    );
+    await CustomerAuthService().init();
+    expect(CustomerAuthService().currentUser, isNull);
+    expect(CustomerAuthService().userNotifier.value, isNull);
+    expect(readSessionValue('student_auth_user_profile'), isNull);
   });
 
   test('A guest keeps earlier files in memory while uploading more', () async {

@@ -13,6 +13,8 @@ def agent_client(agent_app):
 
 @pytest.fixture(autouse=True)
 def isolate_station_workers(monkeypatch, tmp_path):
+    from app.services import printer_problems
+    monkeypatch.setattr(printer_problems, "_last_answer", {})
     # Route tests must not depend on the host's CUPS installation or private .env.
     monkeypatch.setattr("app.routes.local.printer_monitor.get_printer_status", lambda: ("READY", "AVAILABLE"))
     monkeypatch.setattr("app.routes.local.backend_client.refresh_station", lambda **kwargs: "READY")

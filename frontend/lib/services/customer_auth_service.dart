@@ -70,6 +70,9 @@ class CustomerAuthService {
     if (_accessToken != null || _refreshToken != null) {
       // Validate or refresh session quietly
       _refreshProfileQuietly();
+    } else if (rawProfile != null) {
+      // A name without a sign-in, left by an older version, must not look signed in.
+      await _clearLocalSession();
     }
   }
 

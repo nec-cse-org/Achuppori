@@ -209,3 +209,27 @@ def test_release_never_searches_the_network(monkeypatch):
     assert client.refresh_station(force=True) == 'READY'
     discovery.scan.assert_not_called()
     assert probe.call_args.args[1] is True  # The printer itself is still checked freshly.
+
+
+def test_brief_silence_keeps_the_last_status_until_the_printer_is_really_offline(monkeypatch):
+    from app.services import printer_health, printer_problems
+    clock, answering = [1000.0], [True]
+    monkeypatch.setattr(printer_problems.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(printer_health, "reachable", lambda *args: answering[0])
+    printer = {"device-uri": "socket://192.0.2.1:9100", "printer-state": 3}
+    jammed = {**printer, "printer-state-reasons": ["door-open-error"]}
+
+    def state(info=printer, force=False):
+        return observe(info, force=force)[0]
+
+    assert state() == "READY"
+    answering[0] = False
+    for clock[0], expected in ((1010, "READY"), (1029, "READY"), (1031, "OFFLINE"), (1090, "OFFLINE")):
+        assert state() == state(force=True) == expected
+    # One answer brings it straight back, and a fault is held as a fault, never as ready.
+    answering[0] = True
+    assert state(jammed) == "ERROR"
+    answering[0] = False
+    assert state(jammed) == "ERROR"
+    # Another printer that has never answered is offline at once.
+    assert state({**printer, "device-uri": "socket://192.0.2.2:9100"}) == "OFFLINE"

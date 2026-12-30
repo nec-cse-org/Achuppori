@@ -41,6 +41,7 @@ def test_stale_jam_during_disconnect_and_reconnect(monkeypatch, socket_queue, sc
     probe = Mock(return_value=None)
     monkeypatch.setattr(health, "reachable", online)
     monkeypatch.setattr(health, "device_media_status", probe)
+    monkeypatch.setattr("app.services.printer_problems.OFFLINE_AFTER_SECONDS", 0)  # A confirmed outage.
     tracker = recovery.JamRecovery(job_journal)
 
     def poll():
