@@ -15,6 +15,7 @@ from app.schemas.agent import AgentJobResponse, AgentReleaseRequest, AgentReleas
 from app.schemas.order import agent_print_settings
 from app.services.otp_service import otp_service
 from app.services.job_service import job_service
+from app.services.offline_alerts import observe_agent, observe_printer
 from app.api.dependencies import get_authenticated_agent
 
 from app.db.models.printer import Printer
@@ -31,7 +32,10 @@ def agent_heartbeat(
     server: PrintServer = Depends(get_authenticated_agent),
     db: Session = Depends(get_db)
 ):
+    # Serialize heartbeat recovery with timeout detection on the same station.
+    db.refresh(server, with_for_update=True)
     now = datetime.now(timezone.utc)
+    observe_agent(server, now)
     server.last_heartbeat = now
     server.last_seen = now
     server.printer_state = req.printerState
@@ -43,6 +47,7 @@ def agent_heartbeat(
 
     # Heartbeat printer synchronization & mismatch validation
     if req.printers is not None:
+        db.flush()
         registered_printers = db.query(Printer).filter(Printer.server_id == server.id).with_for_update().all()
         reported_by_name = {
             r.cups_printer_name.strip().lower(): r for r in req.printers if r.cups_printer_name
@@ -50,7 +55,7 @@ def agent_heartbeat(
 
         # 1. Check registered printers for mismatches or missing status
         for p in registered_printers:
-            previous_state = p.printer_status
+            previous_seen = p.last_seen
             p_name_key = p.cups_printer_name.strip().lower()
             if p_name_key not in reported_by_name:
                 p.has_mismatch = True
@@ -92,10 +97,7 @@ def agent_heartbeat(
                     p.supports_duplex = rep.supports_duplex
                 p.last_seen = now
 
-            if (p.is_active and p.is_enabled and p.printer_status != previous_state
-                    and p.printer_status in {"OFFLINE", "ERROR", "OUT_OF_PAPER", "STOPPED"}):
-                from app.services.notification_service import queue_printer_incident
-                queue_printer_incident(db, p, server, now)
+            observe_printer(db, p, server, previous_seen, now)
 
         # 2. Track unregistered discovered printers without auto-modifying Printer table
         for rep in req.printers:

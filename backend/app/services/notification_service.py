@@ -51,12 +51,20 @@ def queue_silent_stations(db, now=None):
     if local.weekday() == 6 or not 9 <= local.hour < 17:
         return
     silent = now.replace(tzinfo=None) - SILENT_AFTER
-    for station in db.query(PrintServer).filter(
-            PrintServer.is_enabled.is_(True), PrintServer.last_heartbeat < silent,
-            PrintServer.status.not_in((PrintServerStatus.DISABLED, PrintServerStatus.MAINTENANCE))).all():
+    stale = (PrintServer.is_enabled.is_(True), PrintServer.last_heartbeat < silent,
+             PrintServer.outage_started_at.is_(None),
+             PrintServer.status.not_in((PrintServerStatus.DISABLED, PrintServerStatus.MAINTENANCE)))
+    for station in db.query(PrintServer).filter(*stale).all():
+        # Honour alerts recorded before persistent outage tracking was installed.
         if db.query(AuditLog.id).filter(
                 AuditLog.action == "STATION_SILENT", AuditLog.entity_id == station.id,
                 AuditLog.created_at > station.last_heartbeat).first():
+            continue
+        # Recheck the heartbeat and claim the outage before queuing any mail.
+        opened = db.execute(update(PrintServer).where(PrintServer.id == station.id, *stale)
+                            .values(outage_started_at=now, recovery_since=None)
+                            .execution_options(synchronize_session=False))
+        if opened.rowcount != 1:
             continue
         fields = {
             "Status": "Station not responding", "Station": station.name, "Agent ID": station.id,
@@ -64,10 +72,10 @@ def queue_silent_stations(db, now=None):
             "Check": "Power, network cable or Wi-Fi, then restart the station.",
         }
         db.add(EmailNotification(id=str(uuid.uuid4()),
-                                 payload=encrypt_value(json.dumps({"printer_incident": fields})),
+                                 payload=encrypt_value(json.dumps({"agent_incident": fields})),
                                  available_at=now.replace(tzinfo=None)))
         audit_service.log(db, "STATION_SILENT", actor_type="SYSTEM", entity_type="PrintServer", entity_id=station.id)
-        db.commit()
+    db.commit()
 
 
 def deliver_notifications(db, limit=20):
@@ -95,11 +103,12 @@ def deliver_notifications(db, limit=20):
         item = db.get(EmailNotification, notification_id)
         try:
             payload = json.loads(decrypt_value(item.payload))
-            if "printer_incident" in payload:
+            if "printer_incident" in payload or "agent_incident" in payload:
                 from html import escape
-                fields = payload["printer_incident"]
+                agent = "agent_incident" in payload
+                fields = payload["agent_incident" if agent else "printer_incident"]
                 body = "\n".join(f"{name}: {value}" for name, value in fields.items() if value)
-                subject = f"Achuppori printer alert: {fields['Status']}"
+                subject = "Achuppori agent alert: OFFLINE" if agent else f"Achuppori printer alert: {fields['Status']}"
                 recipient = settings.REPORT_SYSADMIN_EMAIL.strip() or settings.ADMIN_EMAIL.strip()
                 sent = bool(recipient) and EmailService._dispatch_smtp(recipient, subject, body,
                                                    "<pre>" + escape(body) + "</pre>")

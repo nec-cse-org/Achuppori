@@ -122,12 +122,17 @@ def test_silent_station_is_reported_once_per_outage(db_session, test_print_serve
     assert silent_for(15) == 1
     queue_silent_stations(db_session, noon + timedelta(hours=1))
     assert db_session.query(EmailNotification).count() == 1
-    fields = json.loads(decrypt_value(db_session.query(EmailNotification).one().payload))["printer_incident"]
+    fields = json.loads(decrypt_value(db_session.query(EmailNotification).one().payload))["agent_incident"]
     assert fields["Station"] == test_print_server.name
 
     # It reconnects, then stops again later: a new outage.
     alert = db_session.query(AuditLog).filter_by(action="STATION_SILENT").one()
     alert.created_at = noon.replace(tzinfo=None)
+    from app.services.offline_alerts import observe_agent, RECOVERY
+    reconnect = noon + timedelta(hours=2)
+    observe_agent(test_print_server, reconnect)
+    test_print_server.last_heartbeat = reconnect.replace(tzinfo=None)
+    observe_agent(test_print_server, reconnect + RECOVERY)
     assert silent_for(15, noon + timedelta(hours=3)) == 2
 
 

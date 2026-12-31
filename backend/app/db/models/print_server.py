@@ -34,6 +34,8 @@ class PrintServer(Base):
     # Runtime state
     status = Column(Enum(PrintServerStatus), default=PrintServerStatus.OFFLINE, nullable=False)
     last_heartbeat = Column(DateTime, nullable=True)
+    outage_started_at = Column(DateTime, nullable=True)
+    recovery_since = Column(DateTime, nullable=True)
     last_seen = Column(DateTime, nullable=True)
     printer_state = Column(String(64), nullable=True)   # e.g. READY, BUSY, ERROR
     paper_state = Column(String(64), nullable=True)     # e.g. AVAILABLE, LOW, EMPTY

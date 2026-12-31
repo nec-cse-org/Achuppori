@@ -5,6 +5,8 @@ from app.config.database import Base
 
 class Printer(Base):
     __tablename__ = "printers"
+    outage_started_at = Column(DateTime, nullable=True)
+    recovery_since = Column(DateTime, nullable=True)
 
     id = Column(String(64), primary_key=True, index=True)
     server_id = Column(
