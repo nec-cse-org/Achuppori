@@ -101,6 +101,7 @@ def get_document_preview(
         )
 
     mime = (doc.mime_type or "").lower()
+    db.commit()  # Drawing a page can wait for its turn; hold no connection meanwhile.
     if mime == "application/pdf" or file_path.suffix.lower() == ".pdf":
         import tempfile
         from pathlib import Path

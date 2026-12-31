@@ -59,6 +59,7 @@ def get_current_user(
         deadline = payload.get("admin_session_exp")
         if not isinstance(deadline, (int, float)) or deadline <= datetime.now(timezone.utc).timestamp():
             raise AppException(401, "SESSION_EXPIRED", "Administrator session expired. Please sign in.")
+    db.commit()  # Hold no connection until the route starts.
     return user
 
 def get_current_admin(user: User = Depends(get_current_user), credentials: HTTPAuthorizationCredentials = Depends(security)) -> User:

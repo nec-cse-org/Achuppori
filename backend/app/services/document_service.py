@@ -1,3 +1,4 @@
+import asyncio
 import os
 import uuid
 import tempfile
@@ -18,6 +19,24 @@ from app.utils.crypto import compute_file_sha256
 from app.utils.file_security import WORD_MIME_TYPE, validate_file_content, generate_safe_filename
 from app.services.storage_budget import resize
 from app.services.storage_service import storage_service
+
+
+# Uploads wait for their turn here, on the event loop, so a queue holds no request
+# threads or database connections. Cloudflare ends a request after 100 seconds.
+_pdf_turns = asyncio.Semaphore(2)
+_word_turns = asyncio.Semaphore(1)
+_TURN_SECONDS = 45
+
+
+async def _in_turn(turns, function, *args):
+    try:
+        await asyncio.wait_for(turns.acquire(), _TURN_SECONDS)
+    except TimeoutError:
+        raise AppException(429, "UPLOAD_BUSY", "Document processing is busy. Please try again shortly.")
+    try:
+        return await run_in_threadpool(function, *args)
+    finally:
+        turns.release()
 
 
 class DocumentService:
@@ -91,6 +110,7 @@ class DocumentService:
         if shutil.disk_usage(temp_dir).free < max_bytes + 1024 * 1024 * 1024:
             raise AppException(503, 'STORAGE_FULL', 'Document storage is temporarily unavailable.')
         temp_file_path = storage_service.resolve_storage_key(reservation.temp_key)
+        db.commit()  # Hold no database connection while the file is processed.
 
         original_filename = file.filename or "unknown_document"
         total_size = 0
@@ -125,6 +145,9 @@ class DocumentService:
                 temp_file_path.unlink()
             raise e
 
+        # Uploads arrive in the container's small in-memory /tmp. Free that copy before waiting.
+        await file.close()
+
         # Validation and parsing share cleanup so rejected files never remain on disk.
         try:
             validated_mime, extension = validate_file_content(
@@ -133,10 +156,10 @@ class DocumentService:
             if converted:
                 # Conversions differ slightly each time; the original identifies the file for order recovery.
                 sha256_hash = compute_file_sha256(str(temp_file_path))
-                await run_in_threadpool(cls.convert_word, temp_file_path)
+                await _in_turn(_word_turns, cls.convert_word, temp_file_path)
                 original_filename = os.path.splitext(original_filename)[0] + ".pdf"
                 validated_mime, extension = "application/pdf", ".pdf"
-            pages = await run_in_threadpool(cls.inspect_and_count_pages, temp_file_path, validated_mime)
+            pages = await _in_turn(_pdf_turns, cls.inspect_and_count_pages, temp_file_path, validated_mime)
         except Exception as e:
             if temp_file_path.exists():
                 temp_file_path.unlink()

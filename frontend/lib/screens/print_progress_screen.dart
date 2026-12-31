@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import '../config/theme.dart';
 import '../services/api_service.dart';
+import '../services/app_visibility.dart';
 import '../services/station_names.dart';
 import '../services/order_recovery_service.dart';
 import '../widgets/ui_state.dart';
@@ -56,8 +57,8 @@ class _PrintProgressScreenState extends State<PrintProgressScreen> {
   void _startStatusPolling() {
     _pollTimer?.cancel();
     bool polling = false;
-    _pollTimer = Timer.periodic(const Duration(seconds: 2), (timer) async {
-      if (polling) return;
+    _pollTimer = Timer.periodic(const Duration(seconds: 3), (timer) async {
+      if (polling || appInBackground) return;
       polling = true;
       try {
         final order = await _apiService.getOrder(widget.orderId);

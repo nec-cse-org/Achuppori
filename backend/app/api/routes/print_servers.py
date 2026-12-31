@@ -15,10 +15,11 @@ from app.utils.errors import AppException
 
 # Station readiness catalog must stay readable before sign-in or upload for landing pages and mobile apps;
 # sensitive fields (IPs, URIs, agent software_version, token hashes) are excluded from the public schemas.
-def catalog_limit(request: Request, db: Session = Depends(get_db)):
+def catalog_limit(request: Request):
     from app.utils.rate_limit import auth_limiter
+    # Counted in memory: one shared database row would make every visitor wait in line.
     auth_limiter.check(('catalog', request.client.host if request.client else 'unknown'),
-                       settings.CAMPUS_REQUESTS_PER_MINUTE, 60, db=db)
+                       settings.CAMPUS_REQUESTS_PER_MINUTE, 60)
 
 router = APIRouter(prefix="/api/print-servers", tags=["Print Servers"], dependencies=[Depends(catalog_limit)])
 

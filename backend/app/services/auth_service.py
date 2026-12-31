@@ -69,7 +69,7 @@ class AuthService:
 
     @classmethod
     def send_email_otp(cls, db: Session, email: str, purpose: str = "login") -> str:
-        from sqlalchemy import delete
+        from sqlalchemy import delete, update
         from sqlalchemy.exc import IntegrityError
         from app.db.models.security_state import EmailChallenge, SecurityCounter
         from app.utils.crypto import hash_release_code
@@ -80,13 +80,21 @@ class AuthService:
         key = hash_token("otp-delivery:" + address)
         owner = secrets.randbelow(2**31 - 1) + 1
         now = datetime.now(timezone.utc)
-        db.execute(delete(SecurityCounter).where(SecurityCounter.key == key,
-                                                  SecurityCounter.expires_at <= now))
-        db.add(SecurityCounter(key=key, count=owner, expires_at=now + timedelta(minutes=2)))
+        lease = {"count": owner, "expires_at": now + timedelta(minutes=2)}
         try:
+            # Read before writing: deleting a missing row deadlocks concurrent requests in MySQL.
+            if db.get(SecurityCounter, key):
+                claimed = db.execute(update(SecurityCounter).where(
+                    SecurityCounter.key == key, SecurityCounter.expires_at <= now).values(**lease),
+                    execution_options={"synchronize_session": False}).rowcount == 1
+            else:
+                db.add(SecurityCounter(key=key, **lease))
+                claimed = True
             db.commit()
         except IntegrityError:
             db.rollback()
+            claimed = False
+        if not claimed:
             raise AppException(429, "RATE_LIMIT_EXCEEDED", "A code is already being sent. Please wait.")
 
         release = delete(SecurityCounter).where(SecurityCounter.key == key, SecurityCounter.count == owner)

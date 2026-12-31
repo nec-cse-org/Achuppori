@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 from typing import List, Dict, Any, Optional
 from sqlalchemy.orm import Session
 from sqlalchemy import case, func, text
+from sqlalchemy.exc import DataError, IntegrityError
 from app.services.job_service import JobService
 from app.utils.report_time import IST
 import openpyxl
@@ -1385,6 +1386,10 @@ class AdminService:
         depts_by_code = {d.code.upper(): d for d in db.query(Department).all()}
         depts_by_name = {d.name.lower(): d for d in db.query(Department).all()}
 
+        # Imported accounts sign in with an emailed code. Hashing one random password that
+        # nobody knows, instead of one per row, keeps a large import from taking minutes.
+        unusable_password = hash_password(secrets.token_urlsafe(32))
+
         for row_idx, r in enumerate(records, start=2):
             if any(len(str(value)) > 255 for value in r.values()):
                 failed_cnt += 1
@@ -1401,7 +1406,7 @@ class AdminService:
 
             from email_validator import validate_email, EmailNotValidError
             try:
-                email = validate_email(email, check_deliverability=False).normalized
+                email = validate_email(email, check_deliverability=False).normalized.lower()
             except EmailNotValidError:
                 email = ''
             if not email:
@@ -1439,32 +1444,38 @@ class AdminService:
                 errors.append(f"Row {row_idx}: This account cannot be changed")
                 continue
 
+            # Each row is saved on its own, so one roll number used twice fails that row only.
+            try:
+                with db.begin_nested():
+                    if existing_user:
+                        if full_name:
+                            existing_user.full_name = full_name
+                        if roll_number:
+                            existing_user.roll_number = roll_number
+                        if target_dept:
+                            existing_user.department_id = target_dept.id
+                            existing_user.department = target_dept.name
+                        # Rosters change roles only when stated, and never demote a super administrator.
+                        if role_str and existing_user.role != UserRole.SUPER_ADMIN:
+                            existing_user.role = role_val
+                    else:
+                        db.add(User(
+                            email=email,
+                            full_name=full_name or email.split("@")[0],
+                            roll_number=roll_number or None,
+                            password_hash=unusable_password,
+                            department_id=target_dept.id if target_dept else None,
+                            department=target_dept.name if target_dept else None,
+                            role=role_val,
+                            is_active=True,
+                        ))
+            except (IntegrityError, DataError):
+                failed_cnt += 1
+                errors.append(f"Row {row_idx}: Roll number already in use, or a value is too long")
+                continue
             if existing_user:
-                if full_name:
-                    existing_user.full_name = full_name
-                if roll_number:
-                    existing_user.roll_number = roll_number
-                if target_dept:
-                    existing_user.department_id = target_dept.id
-                    existing_user.department = target_dept.name
-                # A roster never demotes a super administrator; other roles change only when stated.
-                # Rosters change roles only when stated, and never demote a super administrator.
-                if role_str and existing_user.role != UserRole.SUPER_ADMIN:
-                    existing_user.role = role_val
                 updated_cnt += 1
             else:
-                default_pw = secrets.token_urlsafe(16)
-                new_user = User(
-                    email=email,
-                    full_name=full_name or email.split("@")[0],
-                    roll_number=roll_number or None,
-                    password_hash=hash_password(default_pw),
-                    department_id=target_dept.id if target_dept else None,
-                    department=target_dept.name if target_dept else None,
-                    role=role_val,
-                    is_active=True,
-                )
-                db.add(new_user)
                 created_cnt += 1
 
         db.commit()

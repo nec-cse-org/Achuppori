@@ -29,21 +29,29 @@ class RateLimiter:
 
     def _persistent(self, db, key, limit, window, amount):
         from datetime import datetime, timezone, timedelta
-        from sqlalchemy import update, delete
+        from sqlalchemy import update
         from sqlalchemy.exc import IntegrityError
         from app.config.security import hash_token
         from app.db.models.security_state import SecurityCounter
         now = datetime.now(timezone.utc)
         bucket = hash_token(repr(key))
-        db.execute(delete(SecurityCounter).where(SecurityCounter.key == bucket, SecurityCounter.expires_at <= now))
+        expires_at = now + timedelta(seconds=window)
+        direct = {"synchronize_session": False}  # The database decides, not the loaded copy.
+        # An expired row is reused. Deleting and inserting again makes MySQL deadlock
+        # when many people arrive together, because the delete locks the empty gap.
         if not db.get(SecurityCounter, bucket):
             try:
                 with db.begin_nested():
-                    db.add(SecurityCounter(key=bucket, count=0, expires_at=now + timedelta(seconds=window)))
+                    db.add(SecurityCounter(key=bucket, count=0, expires_at=expires_at))
                     db.flush()
             except IntegrityError:
                 pass
-        changed = db.execute(update(SecurityCounter).where(SecurityCounter.key == bucket, SecurityCounter.count <= limit - amount).values(count=SecurityCounter.count + amount)).rowcount
+            # Release the insert's lock before counting.
+            db.commit()
+        db.execute(update(SecurityCounter).where(SecurityCounter.key == bucket, SecurityCounter.expires_at <= now)
+                   .values(count=0, expires_at=expires_at), execution_options=direct)
+        changed = db.execute(update(SecurityCounter).where(SecurityCounter.key == bucket, SecurityCounter.count <= limit - amount).values(count=SecurityCounter.count + amount),
+                             execution_options=direct).rowcount
         db.commit()
         if not changed:
             from app.utils.security_events import emit

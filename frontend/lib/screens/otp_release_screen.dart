@@ -15,6 +15,7 @@ import '../models/order.dart';
 import '../models/print_server.dart';
 import '../services/api_error.dart';
 import '../services/api_service.dart';
+import '../services/app_visibility.dart';
 import '../services/station_names.dart';
 import '../widgets/pressable.dart';
 import '../services/order_recovery_service.dart';
@@ -94,9 +95,11 @@ class _OtpReleaseScreenState extends State<OtpReleaseScreen> {
     super.dispose();
   }
 
-  void _startPolling({int intervalMs = 2000}) {
+  // Every open order screen repeats this request, so hidden pages skip it.
+  void _startPolling({int seconds = 5}) {
     _pollingTimer?.cancel();
-    _pollingTimer = Timer.periodic(Duration(milliseconds: intervalMs), (timer) {
+    _pollingTimer = Timer.periodic(Duration(seconds: seconds), (timer) {
+      if (appInBackground) return;
       _pollOrderStatus();
     });
   }
@@ -184,7 +187,7 @@ class _OtpReleaseScreenState extends State<OtpReleaseScreen> {
         _isLoading = false;
       });
 
-      _startPolling();
+      _startPolling(seconds: currentPrintStatus == 'WAITING' ? 5 : 3);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -233,7 +236,7 @@ class _OtpReleaseScreenState extends State<OtpReleaseScreen> {
         OrderRecoveryService().updateActiveStage('PRINTING');
         if (_printStatus != status) {
           setState(() => _printStatus = status);
-          _startPolling(intervalMs: 2000);
+          _startPolling(seconds: 3);
         }
       } else if (status == 'COMPLETED' || status == 'SUCCESS') {
         OrderRecoveryService().markCompleted(widget.orderId);

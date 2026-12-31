@@ -144,6 +144,42 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('A hidden order screen stops asking for its status', (tester) async {
+    var requests = 0;
+    addTearDown(OrderRecoveryService().clearAll);
+    addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.lightTheme,
+      home: OtpReleaseScreen(
+        orderId: 'hidden-order',
+        loadOrder: () async {
+          requests++;
+          return PrintOrder(
+            id: 'hidden-order', documentId: 'doc', printServerId: 'station',
+            printSettings: PrintSettings(), totalPages: 1, copies: 1, amount: 2,
+            currency: 'INR', status: 'WAITING_FOR_OTP', createdAt: '',
+          );
+        },
+        loadOtp: () async => OrderOtp.fromJson({'orderId': 'hidden-order', 'otp': '123456'}),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 5));
+    final visible = requests;
+    expect(visible, greaterThan(1));
+    for (final state in [AppLifecycleState.inactive, AppLifecycleState.hidden]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pump(const Duration(seconds: 20));
+    expect(requests, visible);
+    for (final state in [AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pump(const Duration(seconds: 5));
+    expect(requests, greaterThan(visible));
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('Shared release-code card describes validity without expiry', (
     tester,
   ) async {

@@ -16,40 +16,27 @@ Every command works in Razorpay **test** and **live** mode. The mode comes from 
 
 For an existing server, use [Host hardening](HOST_HARDENING.md) to restrict the checkout and enable Apache file protection without deploying a release. Keep the public build markers available for release verification.
 
-## Next deployment: Saturday 26 December 2026
+## Launch: 2 January 2027
 
-The server backend is still the 14 December release (`d66f393`), and the backend has changed since. This one needs the full `update`. `web` will refuse and change nothing.
+Do this on 1 January, when nobody is printing, with staff at a printer.
 
-Do this when nobody is printing, with staff at a printer. Keep Razorpay in **test** mode; switch to live later as a separate job.
-
-1. Finish [first-time setup](#first-time-setup-on-the-nec-server) if `sudo achuppori status` says command not found.
+1. Commit the new signed Android app first, so the same update publishes it. [APK updates](#apk-updates)
 2. Check that **Build and test** passed on GitHub for the newest commit on `main`.
-3. Start `tmux`, so a dropped connection does not stop the update:
+3. Update the server. The backend changed, so use `update`, not `web`:
 
 ```bash
 tmux new -s achuppori
-```
-
-4. Update the command, then check that the API and worker are healthy and status shows `Payments: test`:
-
-```bash
 sudo achuppori self-update
+sudo achuppori update
 sudo achuppori status
 ```
 
-5. Run the update. Compare the target commit with GitHub, then type `y`. The first build takes about 10 minutes, and orders pause only near the end:
-
-```bash
-sudo achuppori update
-```
-
-6. Run `sudo achuppori status` again. Then open the site on a phone and a laptop, sign in, place one test order and print it.
+4. Run `sudo achuppori-agent status` on each of the four Pis. If it is behind, run `sudo achuppori-agent update`.
+5. In Admin, check that all four stations are online and that each printer has its real name.
+6. Print one test order at every station, one page and one two-sided.
+7. [Switch to live payments](#switch-from-test-to-live-payments).
 
 If the new version has a problem after the update succeeds, run `sudo achuppori rollback`. A failed update goes back by itself.
-
-What changes for students: they must sign in before ordering, which the installed app (1.0.10) already asks for. The database gets one new optional column. The Android app stays on its published version.
-
-The Pi can be updated separately, before or after, with `sudo achuppori-agent update`. It adds queue cleanup and duplex controls.
 
 ## Every deployment
 
@@ -232,10 +219,14 @@ Everyone on campus can reach the server from one internet address, so these limi
 
 | Setting | Default | Limits, per address and minute |
 | --- | --- | --- |
-| `CAMPUS_REQUESTS_PER_MINUTE` | 1200 | Sign-in requests, and separately station and price lookups |
+| `CAMPUS_REQUESTS_PER_MINUTE` | 3000 | Sign-in requests, and separately station and price lookups |
 | `CAMPUS_EMAIL_CODES_PER_MINUTE` | 120 | Sign-in codes emailed |
 
-Password sign-in stays at 60 attempts. The mail account also has its own daily sending limit.
+Password sign-in stays at 60 attempts.
+
+The mail account has its own daily limit. An ordinary Gmail account allows about 500 emails a day, a college Workspace account about 2,000. Students sign in with an emailed code, so nobody new can sign in once it is used up. Each order can send more emails; set `ENABLE_EMAIL_STATUS_NOTIFICATIONS=false` to keep the limit for sign-in codes.
+
+The administrator gets one email when a station stops reporting for 10 minutes, Monday to Saturday from 9:00 to 17:00.
 
 A website rollback changes only the website. A full rollback needs a compatible database and payment settings. Never restore an older backup over new orders or payments. [Security operations](SECURITY_OPERATIONS.md) covers keys and recovery.
 

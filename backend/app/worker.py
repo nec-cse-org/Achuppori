@@ -19,12 +19,14 @@ def run_once():
     with SessionLocal() as db:
         failed_stages = []
         try:
-            from datetime import datetime, timezone
+            from datetime import datetime, timedelta, timezone
             from app.db.models.security_state import SecurityCounter, EmailChallenge, PrinterReleaseCode
             now = datetime.now(timezone.utc)
             for model in (SecurityCounter, EmailChallenge, PrinterReleaseCode):
-                db.query(model).filter(model.expires_at < now).delete(synchronize_session=False)
-            db.commit()
+                # Counters are reused in place, so one that just expired may be in use.
+                cutoff = now - timedelta(hours=1) if model is SecurityCounter else now
+                db.query(model).filter(model.expires_at < cutoff).delete(synchronize_session=False)
+                db.commit()
         except Exception:
             db.rollback()
             failed_stages.append("security_cleanup")
@@ -37,6 +39,13 @@ def run_once():
             db.rollback()
             failed_stages.append("payments")
             log.warning("Payment reconciliation pass failed")
+        try:
+            from app.services.notification_service import queue_silent_stations
+            queue_silent_stations(db)
+        except Exception as exc:
+            db.rollback()
+            failed_stages.append("station_alerts")
+            log.warning("Station check failed: %s", type(exc).__name__)
         try:
             from app.services.notification_service import deliver_notifications
             if deliver_notifications(db) is False:

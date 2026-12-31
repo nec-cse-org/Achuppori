@@ -1,5 +1,6 @@
 from typing import List, Optional
 from fastapi import APIRouter, Depends, Query, status, UploadFile, File, Response
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, StrictBool
 from sqlalchemy.orm import Session
 
@@ -352,7 +353,7 @@ async def import_user_roster(
     Imports real user and department rosters from an uploaded .xlsx or .csv file.
     """
     contents = await file.read(5 * 1024 * 1024 + 1)
-    return admin_service.import_roster(contents, file.filename or "roster.xlsx", db, admin)
+    return await run_in_threadpool(admin_service.import_roster, contents, file.filename or "roster.xlsx", db, admin)
 
 
 # ----------------- AUDIT LOGS & JOB REMEDIATION -----------------

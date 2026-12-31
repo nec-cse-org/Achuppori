@@ -9,6 +9,8 @@ from app.utils.crypto import encrypt_value, decrypt_value
 
 log = logging.getLogger(__name__)
 
+SILENT_AFTER = timedelta(minutes=10)
+
 
 def enqueue_notification(db, payload):
     db.add(EmailNotification(id=str(uuid.uuid4()),
@@ -32,6 +34,40 @@ def queue_printer_incident(db, printer, station, observed):
     db.add(EmailNotification(id=str(uuid.uuid4()),
                              payload=encrypt_value(json.dumps({"printer_incident": fields})),
                              available_at=observed.replace(tzinfo=None)))
+
+
+def queue_silent_stations(db, now=None):
+    """Email the administrator once per outage when a station stops reporting.
+
+    Printer alerts come from a station's own heartbeat, so a station that lost power or
+    network cannot send one. Checked in working hours only: stations are switched off at night.
+    """
+    from app.db.models.audit_log import AuditLog
+    from app.db.models.print_server import PrintServer, PrintServerStatus
+    from app.services.audit_service import audit_service
+    from app.utils.report_time import IST
+    now = now or datetime.now(timezone.utc)
+    local = now.astimezone(IST)
+    if local.weekday() == 6 or not 9 <= local.hour < 17:
+        return
+    silent = now.replace(tzinfo=None) - SILENT_AFTER
+    for station in db.query(PrintServer).filter(
+            PrintServer.is_enabled.is_(True), PrintServer.last_heartbeat < silent,
+            PrintServer.status.not_in((PrintServerStatus.DISABLED, PrintServerStatus.MAINTENANCE))).all():
+        if db.query(AuditLog.id).filter(
+                AuditLog.action == "STATION_SILENT", AuditLog.entity_id == station.id,
+                AuditLog.created_at > station.last_heartbeat).first():
+            continue
+        fields = {
+            "Status": "Station not responding", "Station": station.name, "Agent ID": station.id,
+            "Location": station.location, "Last contact (UTC)": station.last_heartbeat.isoformat(),
+            "Check": "Power, network cable or Wi-Fi, then restart the station.",
+        }
+        db.add(EmailNotification(id=str(uuid.uuid4()),
+                                 payload=encrypt_value(json.dumps({"printer_incident": fields})),
+                                 available_at=now.replace(tzinfo=None)))
+        audit_service.log(db, "STATION_SILENT", actor_type="SYSTEM", entity_type="PrintServer", entity_id=station.id)
+        db.commit()
 
 
 def deliver_notifications(db, limit=20):

@@ -91,6 +91,7 @@ def require_account(request: Request, db: Session = Depends(get_db)) -> User:
     _, user = identity(request, db)
     if not user:
         raise AppException(401, "UNAUTHENTICATED", "Sign in to continue.")
+    db.commit()  # Hold no connection until the route starts.
     return user
 
 
@@ -147,3 +148,4 @@ async def customer_access(request: Request, db: Session = Depends(get_db)):
         if order_id not in checked_orders:
             checked_orders.add(order_id)
             check_owner(db.get(Order, order_id), session, user)
+    db.commit()  # Hold no connection until the route starts.

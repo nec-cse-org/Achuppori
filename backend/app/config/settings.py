@@ -34,7 +34,7 @@ class Settings(BaseSettings):
     STORAGE_OWNER_DOCUMENTS: int = Field(default=100, ge=10)
     STORAGE_RESERVE_MB: int = Field(default=1024, ge=128)
     # Students on campus reach the server from one shared address.
-    CAMPUS_REQUESTS_PER_MINUTE: int = Field(default=1200, ge=60)
+    CAMPUS_REQUESTS_PER_MINUTE: int = Field(default=3000, ge=60)
     CAMPUS_EMAIL_CODES_PER_MINUTE: int = Field(default=120, ge=10)
     CAMPUS_UPLOAD_REQUESTS: int = Field(default=3000, ge=120)
     CAMPUS_UPLOAD_HOURLY_MB: int = Field(default=10240, ge=1024)

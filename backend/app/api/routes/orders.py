@@ -368,7 +368,8 @@ def get_order(
     order_id: str,
     db: Session = Depends(get_db)
 ):
-    order = db.query(Order).filter(Order.id == order_id).with_for_update().populate_existing().first()
+    # Open order screens repeat this request every few seconds, so it takes no lock.
+    order = db.query(Order).filter(Order.id == order_id).populate_existing().first()
     if not order:
         raise AppException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -377,6 +378,7 @@ def get_order(
         )
 
     job = db.query(PrintJob).filter(PrintJob.order_id == order.id).first()
+    error_code, error_message = order_problem(db, order, job)
     return OrderResponse(
         id=order.id,
         user_id=order.user_id,
@@ -390,8 +392,8 @@ def get_order(
         amount=float(order.amount),
         currency=order.currency,
         status=order.status,
-        error_code=order_problem(db, order, job)[0],
-        error_message=order_problem(db, order, job)[1],
+        error_code=error_code,
+        error_message=error_message,
         created_at=order.created_at
     )
 
